@@ -28,6 +28,7 @@ REFUND_INFO_RE = re.compile(
 )
 
 NO_ID_RE = re.compile(r"\b(don.?t|do not|can.?t|cannot) (know|have|remember|find)")
+CANCEL_RE = re.compile(r"\b(never ?mind|forget it|(don.?t|do not) (want|need))")
 
 ESCALATION_TEXT = (
     "I can see this billing issue, and I want it handled properly. This is "
@@ -58,6 +59,10 @@ class BillingAgent(BaseAgent):
     def handle(self, state: ConversationState, message: str) -> AgentResponse:
         text = message.lower()
         handover_target = self.detect_handover(message)
+
+        if state.refund_needs_customer_id and CANCEL_RE.search(text):
+            state.refund_needs_customer_id = False
+            return self._respond_or_hand_over(state, "Okay, I won't go ahead with that refund.", handover_target)
 
         # Billing asked for a customer ID earlier: carry on once we have it, or
         # once the customer says they can't give one.

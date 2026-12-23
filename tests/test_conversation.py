@@ -101,3 +101,9 @@ def test_topic_change_is_not_searched_with_the_old_topic(make_orchestrator):
 def test_manager_request_ends_the_pending_refund(make_orchestrator):
     _, state = ask(make_orchestrator(), ASK_REFUND, "Just refund me, get me a manager")
     assert state.refund_needs_customer_id is False
+
+
+def test_never_mind_cancels_the_pending_refund(make_orchestrator):
+    response, state = ask(make_orchestrator(), ASK_REFUND, "Never mind, I don't need it", "CUST-1001")
+    assert state.refund_needs_customer_id is False
+    assert "I've approved the refund" not in response.content
