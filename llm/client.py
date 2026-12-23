@@ -239,7 +239,10 @@ class MockLLMClient(LLMClient):
         (retrieval/reranker.py) is exercised the same way offline as it
         would be with a real model — just with a cheaper relevance signal.
         """
-        query = self._field(prompt, "QUERY").lower()
+        # Not _field(): the lines after QUERY have no "NAME:" label, so it would
+        # read on to the end of the prompt and include every candidate.
+        query_line = re.search(r"^QUERY: (.*)$", prompt, re.M)
+        query = query_line.group(1).lower() if query_line else ""
         query_words = set(re.findall(r"[a-z0-9]+", query)) - self.STOPWORDS
         lines = []
         for line in prompt.splitlines():

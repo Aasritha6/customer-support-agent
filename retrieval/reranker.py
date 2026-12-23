@@ -29,9 +29,11 @@ def llm_rerank(
     shortlist = candidates[:top_n]
     rest = candidates[top_n:]
 
+    # Collapse newlines so customer text can't add its own CANDIDATE lines.
+    one_line_query = " ".join(query.split())
     prompt_lines = [
         "TASK: RERANK",
-        f"QUERY: {query}",
+        f"QUERY: {one_line_query}",
         "For each CANDIDATE below, output its id and a relevance score from "
         "0 (irrelevant) to 5 (directly answers the query). Respond as one "
         "line per candidate, EXACTLY: <id>=<score>. No other text.",
