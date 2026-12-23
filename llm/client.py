@@ -25,11 +25,16 @@ class LLMClient(ABC):
         """Return the model's text completion for `prompt` under `system`."""
 
 
+# The model thinks before it answers. Allow for that on top of each answer limit,
+# or a 10-token limit could be used up before the answer starts.
+REASONING_TOKENS = 1000
+
+
 class GroqLLMClient(LLMClient):
     """Wraps LangChain's `ChatOpenAI` pointed at Groq's API.
 
     Requires `GROQ_API_KEY` in the environment. Model defaults to
-    `llama-3.3-70b-versatile` but is overridable via `GROQ_MODEL`.
+    `openai/gpt-oss-120b` but is overridable via `GROQ_MODEL`.
     """
 
     def __init__(self, model: Optional[str] = None):
@@ -49,7 +54,7 @@ class GroqLLMClient(LLMClient):
 
         self._SystemMessage = SystemMessage
         self._HumanMessage = HumanMessage
-        self.model_name = model or os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+        self.model_name = model or os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
         self._model = ChatOpenAI(
             model=self.model_name,
             api_key=api_key,
@@ -58,7 +63,7 @@ class GroqLLMClient(LLMClient):
         )
 
     def complete(self, system: str, prompt: str, max_tokens: int = 600) -> str:
-        bound = self._model.bind(max_tokens=max_tokens)
+        bound = self._model.bind(max_tokens=max_tokens + REASONING_TOKENS)
         messages = [self._SystemMessage(content=system), self._HumanMessage(content=prompt)]
         response = bound.invoke(messages)
         return (response.content or "").strip()
