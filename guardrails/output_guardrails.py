@@ -2,9 +2,9 @@
 
 1. PII redaction: regex for emails, phone numbers and card-like digit runs.
    Crude, but catches leaks from the mock account data.
-2. Grounding check: any dollar amount, percentage or hard number in the
-   reply must appear in the retrieved KB chunks. If it doesn't, the specific
-   is replaced with an "let me verify that" line instead of being asserted.
+2. Grounding check: any dollar amount or percentage in the
+   reply must appear in the retrieved KB chunks. If it doesn't, the
+   reply gets a note saying the figure could not be verified.
 """
 from __future__ import annotations
 
@@ -16,7 +16,8 @@ from models.schemas import RetrievedChunk
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 PHONE_RE = re.compile(r"\b(?:\+?\d{1,2}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b")
 CARD_RE = re.compile(r"\b(?:\d[ -]*?){13,16}\b")
-NUMERIC_CLAIM_RE = re.compile(r"\$\s?\d[\d,]*(?:\.\d+)?|(?<!\d)\d{1,3}%")
+AMOUNT_RE = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)")
+PERCENT_RE = re.compile(r"(\d+(?:\.\d+)?)\s?%")
 
 
 @dataclass
@@ -32,10 +33,17 @@ def redact_pii(text: str) -> tuple[str, bool]:
     return redacted, redacted != text
 
 
+def _numeric_claims(text: str) -> set[tuple[str, float]]:
+    """Dollar amounts and percentages as numbers, so "$99" equals "$99.00"
+    but "$9" does not."""
+    amounts = {("$", float(n.replace(",", ""))) for n in AMOUNT_RE.findall(text)}
+    percents = {("%", float(n)) for n in PERCENT_RE.findall(text)}
+    return amounts | percents
+
+
 def check_grounding(content: str, citations: list[RetrievedChunk]) -> tuple[str, bool]:
-    grounding_text = " ".join(c.content for c in citations).lower()
-    claims = NUMERIC_CLAIM_RE.findall(content)
-    ungrounded = [c for c in claims if c.lower() not in grounding_text]
+    source_text = " ".join(c.content for c in citations)
+    ungrounded = _numeric_claims(content) - _numeric_claims(source_text)
     if not ungrounded:
         return content, False
 

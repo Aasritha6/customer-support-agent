@@ -1,5 +1,7 @@
+import pytest
+
 from guardrails.input_guardrails import check_input
-from guardrails.output_guardrails import apply_output_guardrails, redact_pii
+from guardrails.output_guardrails import apply_output_guardrails, check_grounding, redact_pii
 from models.schemas import RetrievedChunk
 
 
@@ -68,3 +70,21 @@ def test_ungrounded_numeric_claim_is_flagged():
 def test_no_citations_at_all_with_numeric_claim_is_flagged():
     result = apply_output_guardrails("That's a 50% discount.", citations=[])
     assert "ungrounded_claim_flagged" in result.flags
+
+
+@pytest.mark.parametrize("reply, is_flagged", [
+    ("It costs $9.", True),  # "$9" is only part of "$99"
+    ("You get 9% off.", True),  # "9%" is only part of "99.9%"
+    ("It costs $99.", False),
+    ("It costs $99.00 per month.", False),
+    ("The cap is $1,000, per month.", False),
+    ("The cap is $1000.", False),
+    ("Uptime is 99.9%.", False),
+    ("Uptime is 99.5%.", True),
+])
+def test_numbers_are_compared_as_whole_values(reply, is_flagged):
+    article = RetrievedChunk(
+        article_id="KB-1", title="Pricing", category="billing", score=1.0,
+        content="Pro is $99/month. Uptime is 99.9%. The cap is $1,000.",
+    )
+    assert check_grounding(reply, [article])[1] is is_flagged

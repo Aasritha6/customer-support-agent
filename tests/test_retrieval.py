@@ -1,3 +1,5 @@
+from models.schemas import ConversationState, Speaker
+from retrieval.query_rewriter import rewrite_query
 from retrieval.reranker import llm_rerank
 
 
@@ -68,3 +70,10 @@ def test_customer_text_cannot_add_lines_to_the_rerank_prompt():
 def test_best_article_ranks_first_for_an_invoice_question(retriever):
     results = retriever.retrieve("Why is there an extra charge on my invoice?", category_filter=["billing", "faq"])
     assert results[0].article_id == "KB-014"
+
+
+def test_only_vague_follow_ups_borrow_earlier_topics(llm):
+    state = ConversationState()
+    state.add_message(Speaker.CUSTOMER, "My alerts stopped firing")
+    assert rewrite_query(llm, state, "How do I downgrade my plan?") == "How do I downgrade my plan?"
+    assert "alert" in rewrite_query(llm, state, "what else could it be?")
