@@ -7,10 +7,13 @@
 """
 from __future__ import annotations
 
+import logging
 import re
 
 from llm.client import LLMClient
 from models.schemas import ExtractedEntities
+
+logger = logging.getLogger("clouddash.reranker")
 
 
 def llm_rerank(
@@ -49,6 +52,9 @@ def llm_rerank(
         max_tokens=200,
     )
     scores = _parse_scores(raw, valid_ids={c["chunk_id"] for c, _ in shortlist})
+    if not scores:
+        # Everything then counts as 0, falls below the cutoff and is escalated.
+        logger.warning("Reranker returned no usable scores")
 
     # The judge only outputs 0-5, so ties are common. Adding the (small) RRF
     # score keeps the first-stage order as the tie-breaker instead of
