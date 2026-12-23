@@ -48,7 +48,7 @@ class HuggingFaceEmbeddingClient(EmbeddingClient):
         except ImportError as exc:  # pragma: no cover
             raise RuntimeError(
                 "langchain-huggingface is not installed. Run "
-                "`pip install langchain-huggingface sentence-transformers` "
+                "`pip install -r requirements-llm.txt` "
                 "or unset GROQ_API_KEY to fall back to MockEmbeddingClient."
             ) from exc
 

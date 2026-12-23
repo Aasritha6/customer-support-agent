@@ -39,7 +39,7 @@ class GroqLLMClient(LLMClient):
         except ImportError as exc:  # pragma: no cover
             raise RuntimeError(
                 "langchain-openai is not installed. Run "
-                "`pip install langchain-openai langchain-core` "
+                "`pip install -r requirements-llm.txt` "
                 "or unset GROQ_API_KEY to fall back to MockLLMClient."
             ) from exc
 

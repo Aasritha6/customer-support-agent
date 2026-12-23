@@ -21,6 +21,7 @@ EXAMPLES = [
     "My alerts stopped firing after I rotated my AWS credentials. I'm on Pro.",
     "I want to upgrade to Enterprise, but is the SSO issue from last week fixed?",
     "I was charged twice for April. I want a refund and to talk to a manager.",
+    "I was charged twice for April. Can I get a refund?",
     "Does CloudDash integrate with Datadog?",
 ]
 
@@ -83,7 +84,7 @@ with st.sidebar:
 
 # -- chat -------------------------------------------------------------------
 st.title("CloudDash Support")
-st.caption("Triage, technical, billing and escalation agents over a hybrid-RAG knowledge base.")
+st.caption("Triage, technical, billing and escalation agents that cite a 20-article knowledge base.")
 
 if not st.session_state.messages:
     st.write("Try one of these:")
