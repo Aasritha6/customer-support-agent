@@ -1,6 +1,6 @@
 """Orchestrator: runs one customer message through the agents.
 
-Per message: input guardrail -> current agent -> (handover -> next agent)*
+Per message: input guardrail -> triage -> (handover -> next agent)*
 -> merge every agent's contribution into one reply -> output guardrail.
 A plain loop with a hop cap instead of a graph framework; the whole flow
 fits on one screen and is easy to step through in a debugger.
@@ -72,7 +72,7 @@ class Orchestrator:
             state.add_message(Speaker.AGENT, blocked.content, agent_name=blocked.agent_name)
             return blocked
 
-        turn = TurnState(conversation=state, message=message, next_agent=state.current_agent)
+        turn = TurnState(conversation=state, message=message, next_agent=AgentName.TRIAGE)
         final_response: Optional[AgentResponse] = None
 
         for _ in range(MAX_HOPS):
@@ -181,8 +181,11 @@ class Orchestrator:
             return contributions[0]
 
         parts, citations, chunks, flags = [], [], [], []
+        several_spoke = sum(1 for resp in contributions if resp.content) > 1
         for resp in contributions:
-            if resp.content:
+            if resp.content and not several_spoke:
+                parts.append(resp.content)
+            elif resp.content:
                 label = self.display_names.get(resp.agent_name, resp.agent_name.value)
                 parts.append(f"[{label}] {resp.content}")
             citations.extend(resp.citations)

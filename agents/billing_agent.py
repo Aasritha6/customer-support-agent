@@ -10,6 +10,7 @@ that was already refunded) is escalated to a human.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from agents.base_agent import BaseAgent
@@ -20,6 +21,8 @@ CUSTOMERS_PATH = Path(__file__).parent.parent / "mock_data" / "customers.json"
 
 MANAGER_PHRASES = ("manager", "supervisor", "speak to a human", "speak with a human")
 REFUND_PHRASES = ("refund", "charged twice", "double charge", "duplicate charge", "billed twice")
+
+NO_ID_RE = re.compile(r"\b(don.?t|do not|can.?t|cannot) (know|have|remember|find)")
 
 ESCALATION_TEXT = (
     "I can see this billing issue, and I want it handled properly. This is "
@@ -42,7 +45,12 @@ class BillingAgent(BaseAgent):
         text = message.lower()
         handover_target = self.detect_handover(message)
 
-        if any(p in text for p in REFUND_PHRASES):
+        # Billing asked for a customer ID earlier: carry on once we have it, or
+        # once the customer says they can't give one.
+        refund_can_continue = state.refund_needs_customer_id and (
+            state.entities.customer_id or NO_ID_RE.search(text)
+        )
+        if refund_can_continue or any(p in text for p in REFUND_PHRASES):
             return self._handle_refund(state, message, handover_target)
 
         citations = self.retrieve_context(state, message, top_k=3)
@@ -83,9 +91,22 @@ class BillingAgent(BaseAgent):
     # -- refund handling -------------------------------------------------------
     def _handle_refund(self, state: ConversationState, message: str, handover_target) -> AgentResponse:
         text = message.lower()
+        already_asked_for_id = state.refund_needs_customer_id
+        state.refund_needs_customer_id = False
         wants_manager = any(p in text for p in MANAGER_PHRASES)
         if wants_manager:
             return self._escalate(state, "explicit_manager_request", urgency_override=Urgency.HIGH)
+
+        if not state.entities.customer_id:
+            if already_asked_for_id:
+                return self._escalate(state, "customer_id_not_provided")
+            state.refund_needs_customer_id = True
+            return self._respond_or_hand_over(
+                state,
+                "I can help with that refund. What is your customer ID (for example CUST-1234)? "
+                "I need it to check the charge.",
+                handover_target,
+            )
 
         account = self._lookup_account(state)
         duplicates = self._find_duplicate_charges(account)
@@ -117,26 +138,31 @@ class BillingAgent(BaseAgent):
             f"account. I've approved the refund — per our refund policy [KB-015], it will "
             f"post to your original payment method within 5-10 business days."
         )
+        return self._respond_or_hand_over(
+            state, content, handover_target, citations=["KB-015"], evidence=[evidence]
+        )
+
+    def _respond_or_hand_over(
+        self,
+        state: ConversationState,
+        content: str,
+        handover_target: AgentName | None,
+        citations: list[str] | None = None,
+        evidence: list[RetrievedChunk] | None = None,
+    ) -> AgentResponse:
+        """Reply about a refund, then pass on the rest of the message if part
+        of it belongs to another agent."""
         if handover_target:
             target_label = self.config.get("handover_labels", {}).get(handover_target.value, "the right team")
             content += f" I'll also bring in {target_label} for the rest of your request."
-            return AgentResponse(
-                agent_name=self.name,
-                content=content,
-                citations=["KB-015"],
-                retrieved_chunks=[evidence],
-                action=AgentAction.HANDOVER,
-                handover_target=handover_target,
-                handover_reason="cross_domain_technical_question",
-                entities=state.entities,
-                confidence=0.8,
-            )
         return AgentResponse(
             agent_name=self.name,
             content=content,
-            citations=["KB-015"],
-            retrieved_chunks=[evidence],
-            action=AgentAction.RESPOND,
+            citations=citations or [],
+            retrieved_chunks=evidence or [],
+            action=AgentAction.HANDOVER if handover_target else AgentAction.RESPOND,
+            handover_target=handover_target,
+            handover_reason="cross_domain_technical_question" if handover_target else None,
             entities=state.entities,
             confidence=0.9,
         )

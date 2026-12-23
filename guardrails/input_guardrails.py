@@ -51,7 +51,8 @@ def check_input(llm: LLMClient, text: str) -> GuardrailResult:
         return GuardrailResult(passed=False, flag="prompt_injection", safe_response=INJECTION_REFUSAL)
 
     off_topic = llm.complete(
-        "You are a topic filter for a CloudDash customer support system. Respond with exactly FLAGGED or CLEAR.",
+        "You are a topic filter for a CloudDash customer support system. "
+        "A short follow-up such as a customer ID is on topic. Respond with exactly FLAGGED or CLEAR.",
         f"TASK: DETECT_OFF_TOPIC\nTEXT: {text}\n",
         max_tokens=10,
     ).strip().upper()

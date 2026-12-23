@@ -46,3 +46,21 @@ def test_entity_extraction_picks_up_plan_and_urgency(llm):
     entities = triage._extract_entities("I'm on the Enterprise plan and need this fixed immediately")
     assert entities.plan.lower() == "enterprise"
     assert entities.urgency.value == "high"
+
+
+def test_entities_are_matched_as_whole_words(llm):
+    entities = _triage(llm)._extract_entities("I have a problem, I don't know what broke")
+    assert entities.plan is None  # "pro" is inside "problem"
+    assert entities.urgency.value == "low"  # "now" is inside "know"
+
+
+def test_downgrade_is_a_billing_question(llm):
+    assert _triage(llm)._classify_intent("I want to downgrade") == "billing"  # contains "down"
+
+
+def test_customer_id_must_appear_in_the_message():
+    class InventingLLM:
+        def complete(self, system, prompt, max_tokens=600):
+            return "plan=|customer_id=CUST-1001|sentiment=neutral|urgency=low|products="
+
+    assert _triage(InventingLLM())._extract_entities("I want a refund").customer_id is None

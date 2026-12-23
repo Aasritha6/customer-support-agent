@@ -1,9 +1,9 @@
-"""Triage Agent — first point of contact.
+"""Triage Agent — runs first on every customer message.
 
 Classifies intent, extracts whatever entities are inferable from this
 message (merged into the conversation's running ExtractedEntities so
 nothing previously known is lost), and decides which specialist to route
-to. Routing targets come from `config/agents.yaml`'s `triage.routing` map,
+to. A vague follow-up stays with the specialist already helping. Routing targets come from `config/agents.yaml`'s `triage.routing` map,
 not a hardcoded if/else chain — changing routing policy is a config edit.
 """
 from __future__ import annotations
@@ -30,18 +30,27 @@ class TriageAgent(BaseAgent):
     def handle(self, state: ConversationState, message: str) -> AgentResponse:
         intent = self._classify_intent(message)
         entities = self._extract_entities(message)
-        routing = self.config.get("routing", {})
-        target = AgentName(routing.get(intent, routing.get("unknown", "escalation")))
+        target = self._choose_agent(state, intent, entities)
+        # Greet the customer only when they are moved to a different agent.
+        content = "" if target == state.current_agent else self._acknowledgement(intent)
 
         return AgentResponse(
             agent_name=self.name,
-            content=self._acknowledgement(intent),
+            content=content,
             action=AgentAction.HANDOVER,
             handover_target=target,
             handover_reason=f"intent_classified_as_{intent}",
             entities=entities,
             confidence=0.6 if intent not in ("unknown",) else 0.2,
         )
+
+    def _choose_agent(self, state: ConversationState, intent: str, entities: ExtractedEntities) -> AgentName:
+        if state.refund_needs_customer_id and entities.customer_id:
+            return AgentName.BILLING
+        if intent in ("general", "unknown") and state.current_agent in (AgentName.TECHNICAL, AgentName.BILLING):
+            return state.current_agent
+        routing = self.config.get("routing", {})
+        return AgentName(routing.get(intent, routing.get("unknown", "escalation")))
 
     def _classify_intent(self, message: str) -> str:
         prompt = (
@@ -72,10 +81,15 @@ class TriageAgent(BaseAgent):
 
         sentiment_raw = fields.get("sentiment", "").strip().lower()
         urgency_raw = fields.get("urgency", "").strip().lower()
+        # The ID decides which account gets refunded, so only accept one the
+        # customer actually typed, never one the model made up.
+        customer_id = fields.get("customer_id", "").strip().upper()
+        if customer_id not in message.upper():
+            customer_id = ""
         products = [p.strip() for p in fields.get("products", "").split(",") if p.strip()]
 
         return ExtractedEntities(
-            customer_id=fields.get("customer_id", "").strip() or None,
+            customer_id=customer_id or None,
             plan=fields.get("plan", "").strip() or None,
             product_refs=products,
             sentiment=Sentiment(sentiment_raw) if sentiment_raw in VALID_SENTIMENTS else Sentiment.NEUTRAL,

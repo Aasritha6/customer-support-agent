@@ -85,10 +85,10 @@ class ExtractedEntities(BaseModel):
         for key, value in new.items():
             if key == "product_refs":
                 data["product_refs"] = sorted(set(data.get("product_refs", []) + (value or [])))
-            elif key in ("sentiment", "urgency"):
-                # Always take the latest read on sentiment/urgency.
-                if value:
-                    data[key] = value
+            elif value in (Sentiment.NEUTRAL, Urgency.LOW):
+                # These are the defaults. A calm follow-up, such as a bare
+                # customer ID, must not erase what was seen earlier.
+                continue
             elif value:
                 data[key] = value
         return ExtractedEntities(**data)
@@ -152,6 +152,8 @@ class ConversationState(BaseModel):
     current_agent: AgentName = AgentName.TRIAGE
     entities: ExtractedEntities = Field(default_factory=ExtractedEntities)
     status: ConversationStatus = ConversationStatus.OPEN
+    # True after billing asked for a customer ID to finish a refund.
+    refund_needs_customer_id: bool = False
     handover_history: list[HandoverPayload] = Field(default_factory=list)
     created_at: str = Field(default_factory=now_iso)
     updated_at: str = Field(default_factory=now_iso)

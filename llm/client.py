@@ -134,8 +134,10 @@ class MockLLMClient(LLMClient):
         return match.group(1).strip() if match else ""
 
     def _score(self, text: str, keywords: list[str]) -> int:
+        # Whole words plus common endings, so "alert" matches "alerts" but
+        # "down" does not match "downgrade".
         text = text.lower()
-        return sum(1 for kw in keywords if kw in text)
+        return sum(1 for kw in keywords if re.search(rf"\b{kw}(s|es|d|ed|ing|ure)?\b", text))
 
     # -- task handlers -------------------------------------------------------
     def _classify_intent(self, prompt: str) -> str:
@@ -156,14 +158,12 @@ class MockLLMClient(LLMClient):
     def _extract_entities(self, prompt: str) -> str:
         query = self._field(prompt, "QUERY")
         text = query.lower()
-        plan = next((p for p in ("enterprise", "pro", "free") if p in text), "")
+        words = set(re.findall(r"[a-z0-9]+", text))
+        plan = next((p for p in ("enterprise", "pro", "free") if p in words), "")
         cust_match = re.search(r"\b(cust[-_]?\d{3,}|c-\d{3,})\b", text)
         sentiment = "frustrated" if self._score(text, self.FRUSTRATED_KW) > 0 else "neutral"
-        urgency = "high" if any(w in text for w in ("immediately", "now", "urgent", "manager")) else "low"
-        products = []
-        for p in ("aws", "gcp", "azure", "sso", "cloudwatch", "webhook", "api"):
-            if p in text:
-                products.append(p)
+        urgency = "high" if words & {"immediately", "now", "urgent", "manager"} else "low"
+        products = [p for p in ("aws", "gcp", "azure", "sso", "cloudwatch", "webhook", "api") if p in words]
         return (
             f"plan={plan}|customer_id={cust_match.group(1) if cust_match else ''}|"
             f"sentiment={sentiment}|urgency={urgency}|products={','.join(products)}"
@@ -172,16 +172,15 @@ class MockLLMClient(LLMClient):
     def _rewrite_query(self, prompt: str) -> str:
         history = self._field(prompt, "HISTORY")
         new_msg = self._field(prompt, "NEW_MESSAGE")
-        # naive but effective standalone-query heuristic: pull plan/product
-        # nouns mentioned earlier in the conversation into the new query if
-        # the new message doesn't repeat them itself (pronoun resolution).
-        carried = []
-        for kw in self.TECHNICAL_KW + self.BILLING_KW + self.ACCOUNT_KW:
-            if kw in history.lower() and kw not in new_msg.lower():
-                carried.append(kw)
-        if carried:
-            return f"{new_msg} (context: {', '.join(carried[:3])})"
-        return new_msg
+        # A message that names its own topic is searched as it is. A vague one
+        # ("what else could it be?") borrows topic words from what the
+        # customer said earlier.
+        topics = self.TECHNICAL_KW + self.BILLING_KW + self.ACCOUNT_KW
+        if self._score(new_msg, topics) > 0:
+            return new_msg
+        customer_lines = [line for line in history.splitlines() if line.startswith("customer:")]
+        carried = [kw for kw in topics if self._score(" ".join(customer_lines), [kw]) > 0]
+        return " ".join([new_msg, *carried[:3]])
 
     def _summarize(self, prompt: str) -> str:
         history = self._field(prompt, "HISTORY")
