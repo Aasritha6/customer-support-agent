@@ -1,3 +1,6 @@
+import pytest
+
+from agents.billing_agent import is_refund_request
 from models.schemas import AgentName, ConversationStatus
 
 REFUND_REQUEST = "I was charged twice for April, please refund me. My ID is CUST-1001."
@@ -51,3 +54,41 @@ def test_customer_without_a_duplicate_charge_is_not_refunded(make_orchestrator):
     response, state = ask(make_orchestrator(), "I was charged twice, refund me. My ID is CUST-1003.")
     assert response.agent_name == AgentName.ESCALATION
     assert "approved" not in response.content
+
+
+@pytest.mark.parametrize("message", [
+    "What is your refund policy?",
+    "How long do refunds take?",
+    "When will I get my refund?",
+    "Do you give refunds for outages?",
+    "Thanks for the refund!",
+    "I don't want a refund, I just want to understand my invoice",
+])
+def test_question_about_refunds_does_not_start_a_refund(message):
+    assert not is_refund_request(message)
+
+
+@pytest.mark.parametrize("message", [
+    "I want a refund",
+    "Can I get a refund?",
+    "Refund the April charge please",
+    "I was charged twice. When do I get my money back?",
+    "What is your refund policy? I want a refund for April.",
+])
+def test_request_for_money_starts_a_refund(message):
+    assert is_refund_request(message)
+
+
+def test_policy_question_is_answered_from_the_knowledge_base(make_orchestrator):
+    response, state = ask(make_orchestrator(), "What is your refund policy?")
+    assert response.agent_name == AgentName.BILLING
+    assert response.retrieved_chunks[0].article_id == "KB-015"
+    assert state.status == ConversationStatus.OPEN
+    assert state.refund_needs_customer_id is False
+
+
+def test_policy_question_does_not_cancel_a_pending_refund(make_orchestrator):
+    response, _ = ask(
+        make_orchestrator(), "I want a refund, I was charged twice", "How long do refunds take?", "CUST-1001"
+    )
+    assert "I've approved the refund" in response.content

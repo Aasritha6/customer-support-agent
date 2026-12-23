@@ -20,7 +20,12 @@ from models.schemas import AgentAction, AgentName, AgentResponse, ConversationSt
 CUSTOMERS_PATH = Path(__file__).parent.parent / "mock_data" / "customers.json"
 
 MANAGER_PHRASES = ("manager", "supervisor", "speak to a human", "speak with a human")
-REFUND_PHRASES = ("refund", "charged twice", "double charge", "duplicate charge", "billed twice")
+DOUBLE_CHARGE_PHRASES = ("charged twice", "double charge", "duplicate charge", "billed twice")
+# Sentences that mention refunds without asking for one.
+REFUND_INFO_RE = re.compile(
+    r"policy|how long|how (do|does)|when (will|do|does)|do you (offer|give|issue|allow)|"
+    r"thank|(don.?t|do not) (want|need)"
+)
 
 NO_ID_RE = re.compile(r"\b(don.?t|do not|can.?t|cannot) (know|have|remember|find)")
 
@@ -30,6 +35,15 @@ ESCALATION_TEXT = (
     "to a billing specialist with full context attached — you won't need to "
     "repeat anything."
 )
+
+
+def is_refund_request(message: str) -> bool:
+    """True if the customer wants money back, False for a question about refunds."""
+    text = message.lower()
+    if any(phrase in text for phrase in DOUBLE_CHARGE_PHRASES):
+        return True
+    sentences = re.split(r"[.?!]", text)
+    return any("refund" in s and not REFUND_INFO_RE.search(s) for s in sentences)
 
 
 class BillingAgent(BaseAgent):
@@ -50,7 +64,7 @@ class BillingAgent(BaseAgent):
         refund_can_continue = state.refund_needs_customer_id and (
             state.entities.customer_id or NO_ID_RE.search(text)
         )
-        if refund_can_continue or any(p in text for p in REFUND_PHRASES):
+        if refund_can_continue or is_refund_request(message):
             return self._handle_refund(state, message, handover_target)
 
         citations = self.retrieve_context(state, message, top_k=3)
