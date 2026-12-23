@@ -4,25 +4,25 @@
 flowchart TD
     C[Customer message] --> IG[Input guardrails<br/>injection / off-topic]
     IG -->|flagged| Safe[Fixed safe reply]
-    IG -->|ok| A{current agent}
+    IG -->|ok| TRI[Triage]
 
-    A --> TRI[Triage]
     A --> TECH[Technical Support]
     A --> BILL[Billing]
     A --> ESC[Escalation]
 
     TRI -->|handover| H[Handover manager]
     TECH -->|other domain / no KB match| H
-    BILL -->|other domain / over refund limit| H
-    H -->|merge entities, log| A
+    BILL -->|other domain / refund needs a human| H
+    BILL --> REF[(refunds.db)]
+    H -->|merge entities, log| A{next agent}
 
     TECH --> RET[Hybrid retriever]
     BILL --> RET
     RET --> CH[(Chroma)]
     RET --> BM[BM25]
-    RET --> RR[RRF + LLM rerank]
+    RET --> RR[RRF + LLM rerank + cutoff]
 
-    TRI & TECH & BILL & ESC -->|respond| OG[Output guardrails<br/>PII / grounding]
+    TECH & BILL & ESC -->|respond| OG[Output guardrails<br/>PII / grounding]
     OG --> R[Reply]
 
     H --> AUD[(handover_audit.jsonl)]
@@ -54,12 +54,26 @@ that already ran this turn. Tracking resolved sub-intents would be the proper fi
   afterwards used to break ties by category order, which made a perfect FAQ hit ("we don't
   integrate with Datadog") lose to a weaker troubleshooting article.
 
+**Triage on every message.** The conversation used to stay with whichever agent answered last, so
+a billing question after a technical one was answered by the wrong agent, and a customer ID given in
+a later message was ignored. Now each message starts at triage, which also extracts entities. Two
+exceptions: a vague follow-up ("and when does that happen?") stays with the current specialist, and
+a customer ID goes to billing if billing is waiting for one (`refund_needs_customer_id`).
+
 **Refund authority.** Billing refunds a verified duplicate charge up to
 `refund_auto_approve_limit` ($200, matching KB-015). Manager requests, unverified charges and
-larger amounts are escalated.
+larger amounts are escalated. If the customer ID is missing, billing asks for it once.
+
+**Each charge is refunded once.** Approved refunds go into a SQLite table with the primary key
+(customer_id, charge_id). `INSERT OR IGNORE` checks and saves in one step, so two requests at the
+same time can't both succeed. A repeat is escalated.
+
+**Relevance cutoff.** Chunks scored below 1 out of 5 by the reranker are dropped. If nothing is
+left, the agent escalates. The value was chosen on 20 labelled questions and checked on 10 others;
+see the README for the numbers.
 
 **Grounding check.** Dollar amounts and percentages in a reply must appear in the chunks it
-cites. Facts confirmed through the mock account lookup are passed in as an extra
+cites. They are compared as numbers, so "$9" does not pass because of "$99". Facts confirmed through the mock account lookup are passed in as an extra
 (non-displayed) chunk so a verified amount isn't flagged.
 
 **Logging.** Every event is a JSON line keyed by conversation id (`observability/logger.py`).

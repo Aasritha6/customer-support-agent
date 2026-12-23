@@ -1,6 +1,9 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from agents.billing_agent import is_refund_request
+from agents.refund_store import RefundStore
 from models.schemas import AgentName, ConversationStatus
 
 REFUND_REQUEST = "I was charged twice for April, please refund me. My ID is CUST-1001."
@@ -92,3 +95,10 @@ def test_policy_question_does_not_cancel_a_pending_refund(make_orchestrator):
         make_orchestrator(), "I want a refund, I was charged twice", "How long do refunds take?", "CUST-1001"
     )
     assert "I've approved the refund" in response.content
+
+
+def test_only_one_of_many_simultaneous_saves_succeeds():
+    store = RefundStore()
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        saved = list(pool.map(lambda _: store.record("CUST-1001", "CH-1001-2", 99.0), range(20)))
+    assert saved.count(True) == 1

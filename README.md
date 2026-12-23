@@ -1,87 +1,106 @@
 # CloudDash Support
 
-Multi-agent customer support for a (fictional) cloud monitoring SaaS called CloudDash.
-A triage agent routes each message to a technical, billing or escalation agent; answers
-are grounded in a 20-article knowledge base through hybrid retrieval, and every reply
-passes input and output guardrails.
+A customer-support bot for a fictional cloud monitoring company. Four agents (triage, technical,
+billing, escalation) answer from a 20-article knowledge base, approve simple refunds, and pass
+the rest to a human queue.
 
-The interesting part is what happens when one message needs more than one agent, e.g.
-*"check whether my SSO issue is fixed, then upgrade me to Enterprise"*. Technical support
-answers the first half, hands over to billing with the extracted entities, billing answers
-the second half, and the customer gets one combined reply in the same turn.
+![A refund conversation: the bot asks for the customer ID, approves the refund once, and escalates the repeat](docs/refund-conversation.png)
 
-## How a message flows
+*Screenshot taken in mock mode (no API key). The customer and charge are made-up data.*
+
+## What it does
+
+- Routes every message to the right agent. If a message has two parts ("is my SSO issue fixed, and
+  upgrade me to Enterprise"), both agents answer in one reply.
+- Answers from the knowledge base and lists the articles it used. If no article matches, it
+  escalates instead of guessing.
+- Refunds a verified duplicate charge up to $200, once. It asks for the customer ID if it is
+  missing. Repeats, larger amounts and manager requests go to a human queue (a JSONL file).
+- Blocks prompt-injection and off-topic messages that match its filter, hides emails and phone
+  numbers, and adds a warning when a dollar amount or percentage is not in the source text.
+
+## Run it
+
+Works with no API key. A rule-based mock model and hashed mock embeddings are used instead.
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python -m run_demo
+```
+
+Chat UI (two terminals):
+
+```bash
+uvicorn api.main:app --port 8000     # REST API, docs at /docs
+streamlit run ui/app.py
+```
+
+To see the refund flow, say "I was charged twice, can I get a refund?" and then give the ID
+`CUST-1001`. The refund is saved in `data/refunds.db`; delete that file to try again.
+
+Other commands: `pytest -q` (tests), `python -m cli.main` (terminal chat),
+`python -m eval.run_eval` (the results below).
+
+To use a real model, `pip install -r requirements-llm.txt`, copy `.env.example` to `.env` and set
+`GROQ_API_KEY`.
+
+## Results
+
+30 labelled questions (`eval/questions.json`) check two things: does the reply cite the right
+article, and does it cite nothing when the knowledge base has no answer. I used 20 questions to
+choose the relevance cutoff and scored the other 10 only after choosing it.
+
+| Mock mode | Right article cited | Unanswerable refused | Total |
+|---|---|---|---|
+| 20 tuning questions, no cutoff | 12/13 | 0/7 | 12/20 |
+| 20 tuning questions, cutoff 1 | 12/13 | 4/7 | 16/20 |
+| 20 tuning questions, cutoff 2 | 10/13 | 7/7 | 17/20 |
+| 10 held-out questions, no cutoff | 6/6 | 0/4 | 6/10 |
+| **10 held-out questions, cutoff 1** | **6/6** | **2/4** | **8/10** |
+
+Cutoff 2 scores one point higher on the tuning questions, but it rejects "My card was declined" and
+"Our dashboard takes forever to load", and it drops every article for long two-part messages (the
+scenario 2 test fails). So the cutoff is 1. These are small sets, so one question changes the score
+a lot.
+
+## How it works
 
 ```
 message
-  -> input guardrail        (prompt injection, off-topic)
-  -> current agent          (triage / technical / billing / escalation)
-  -> handover?              (entities merged, logged, next agent runs on same message)
-  -> merge all replies
-  -> output guardrail       (PII redaction, numbers must appear in retrieved KB text)
+  -> input guardrail     prompt injection, off-topic
+  -> triage              pick the agent, pick out customer ID / plan / urgency
+  -> specialist agent    technical or billing; may hand over to another agent
+  -> output guardrail    hide personal data, check dollar amounts and percentages
   -> reply
 ```
 
-The orchestrator is a plain `for` loop with a hop cap (`orchestration/orchestrator.py`),
-not a graph framework. I started with LangGraph and removed it: the flow is small enough
-that a loop is easier to read, test and debug.
+- **The loop** is a plain `for` loop with a hop limit (`orchestration/orchestrator.py`). I started
+  with LangGraph and removed it because the flow is small enough to read as a loop.
+- **Triage runs on every message**, so a new topic reaches the right agent and a customer ID given
+  late is still picked up. A vague follow-up stays with the current agent.
+- **Refunds** are rows in SQLite with the primary key (customer, charge). The database refuses a
+  second row, so a repeat is caught in a new conversation or after a restart
+  (`agents/refund_store.py`).
+- **Search** uses embeddings (ChromaDB) and keywords (BM25), and joins the two rankings with
+  Reciprocal Rank Fusion. Then one model call scores the shortlist 0-5, and articles below the
+  cutoff are dropped (`retrieval/`).
+- **Confidence** on a knowledge-base answer is the best article's 0-5 score as a fraction. It shows
+  match strength, not the chance of being right.
 
-## Retrieval
+Prompts, routing and keywords are in `config/agents.yaml`. Design notes are in
+[ARCHITECTURE.md](ARCHITECTURE.md).
 
-- **Dense:** ChromaDB with `all-MiniLM-L6-v2` embeddings.
-- **Sparse:** BM25, which wins on exact terms like product names and error codes.
-- **Fusion:** Reciprocal Rank Fusion. Cosine and BM25 scores are on different scales,
-  so RRF combines rank positions instead of raw scores.
-- **Rerank:** one batched LLM call scores the shortlist 0-5; RRF score breaks ties;
-  a small boost if the article applies to the customer's plan.
-- **Chunking:** one chunk per article. Articles are 60-150 words and splitting a
-  5-step fix in half hurts more than it helps.
+## Known limits
 
-If nothing relevant is retrieved, the technical agent says so and escalates instead of guessing.
-
-## Running it
-
-Works with no API key: a deterministic mock LLM and hashed mock embeddings are used,
-so tests and the demo run offline.
-
-```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-
-pytest -q                               # 30 tests: routing, retrieval, guardrails, handover
-python -m run_demo                      # 4 end-to-end scenarios
-uvicorn api.main:app --port 8000        # REST API, docs at /docs
-streamlit run ui/app.py                 # chat UI with handover trace in the sidebar
-python -m cli.main                      # terminal chat
-```
-
-To use a real model, copy `.env.example` to `.env` and set `GROQ_API_KEY`
-(default model `llama-3.3-70b-versatile`).
-
-Docker: `docker build -t clouddash . && docker run -p 8000:8000 -p 8501:8501 clouddash`
-
-## Layout
-
-```
-agents/          triage, technical, billing, escalation (one class each)
-config/          agents.yaml: prompts, KB scope, routing + handover keywords
-orchestration/   message loop and agent registry
-retrieval/       chroma, bm25, rrf, reranker, query rewriting, chunking
-guardrails/      input + output checks
-handover/        handover protocol + audit log
-knowledge_base/  20 KB articles + ingestion
-api/ ui/ cli/    FastAPI, Streamlit, terminal
-tests/
-```
-
-Adding an agent: write a class extending `BaseAgent`, add a block to `config/agents.yaml`,
-add the name to `AgentName` in `models/schemas.py`. The orchestrator doesn't change.
-
-## Limitations
-
-- Conversation state is in memory; logs are JSONL files. Fine for one process, not for replicas.
-- The mock LLM is keyword-based and the mock embeddings aren't semantic. They exist for tests.
-- PII redaction is regex only.
-- No auth or rate limiting on the API.
-
-More detail on the design choices in [ARCHITECTURE.md](ARCHITECTURE.md).
+- The tests and the results above use the mock model only. The cutoff has not been measured with a
+  real model, which will score differently.
+- The mock counts shared words. It misses paraphrases, and an unrelated question that shares a word
+  with an article can still get an answer: 2 of the 4 unanswerable held-out questions did.
+- An unrelated question in the middle of a conversation borrows words from earlier messages, so it
+  can pass the cutoff.
+- Refund requests are found with keyword rules, so unusual wording can be missed or misread.
+- There is no login. Anyone who types a customer ID is treated as that customer, and the API has no
+  rate limit.
+- Conversations are kept in memory and are lost on restart. Refunds are kept.
+- Personal data is found with regular expressions only.
