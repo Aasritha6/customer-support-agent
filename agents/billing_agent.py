@@ -89,7 +89,7 @@ class BillingAgent(BaseAgent):
                 handover_target=handover_target,
                 handover_reason="cross_domain_technical_question",
                 entities=state.entities,
-                confidence=0.7,
+                confidence=self.match_confidence(citations),
             )
 
         return AgentResponse(
@@ -99,7 +99,7 @@ class BillingAgent(BaseAgent):
             retrieved_chunks=citations,
             action=AgentAction.RESPOND,
             entities=state.entities,
-            confidence=0.85,
+            confidence=self.match_confidence(citations),
         )
 
     # -- refund handling -------------------------------------------------------

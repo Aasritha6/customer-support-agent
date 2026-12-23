@@ -72,6 +72,12 @@ class BaseAgent(ABC):
         )
         return self.llm.complete(self.system_prompt, prompt, max_tokens=400)
 
+    @staticmethod
+    def match_confidence(citations: list[RetrievedChunk]) -> float:
+        """How well the best article matched: its 0-5 relevance score as 0-1.
+        This is match strength, not the chance that the answer is right."""
+        return min(1.0, citations[0].score / 5) if citations else 0.0
+
     def detect_handover(self, message: str) -> Optional[AgentName]:
         """Keyword-based cross-domain detection. Keywords come from config
         (`handover_keywords` in config/agents.yaml), not a hardcoded list, so

@@ -17,6 +17,12 @@ from retrieval.reranker import llm_rerank, metadata_boost
 from retrieval.vector_store import ChromaVectorStore
 
 
+# Chunks the reranker scores below this (0-5 scale) are dropped, so a question
+# the knowledge base can't answer gets no citations. Chosen with
+# eval/run_eval.py; the numbers are in the README.
+MIN_RELEVANCE = 1
+
+
 class HybridRetriever:
     def __init__(
         self,
@@ -25,12 +31,14 @@ class HybridRetriever:
         llm: LLMClient,
         rrf_k: int = 60,
         reset_index: bool = True,
+        min_relevance: int = MIN_RELEVANCE,
     ):
         self.chunks = chunks
         self.llm = llm
         self.vector_store = ChromaVectorStore(embedding_client, chunks, reset=reset_index)
         self.bm25 = Bm25Store(chunks)
         self.rrf_k = rrf_k
+        self.min_relevance = min_relevance
 
     def retrieve(
         self,
@@ -45,6 +53,7 @@ class HybridRetriever:
 
         fused = self._reciprocal_rank_fusion([dense_results, sparse_results])
         reranked = llm_rerank(self.llm, query, fused, top_n=min(len(fused), max(top_k * 3, 8)))
+        reranked = [(chunk, score) for chunk, score in reranked if score >= self.min_relevance]
         reranked = metadata_boost(reranked, entities)
 
         if isinstance(category_filter, str):

@@ -59,7 +59,7 @@ class TechnicalSupportAgent(BaseAgent):
                 handover_target=handover_target,
                 handover_reason="cross_domain_billing_question",
                 entities=state.entities,
-                confidence=0.7,
+                confidence=self.match_confidence(citations),
             )
 
         return AgentResponse(
@@ -69,5 +69,5 @@ class TechnicalSupportAgent(BaseAgent):
             retrieved_chunks=citations,
             action=AgentAction.RESPOND,
             entities=state.entities,
-            confidence=0.85,
+            confidence=self.match_confidence(citations),
         )

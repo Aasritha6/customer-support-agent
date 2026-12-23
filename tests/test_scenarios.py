@@ -74,3 +74,23 @@ def test_scenario_3_known_customer_with_small_verified_charge_is_auto_resolved(m
     assert response.agent_name == AgentName.BILLING
     assert state.status == ConversationStatus.OPEN
     assert "KB-015" in response.citations
+
+
+def test_nonsense_question_gets_no_citations_and_is_escalated(make_orchestrator):
+    orch = make_orchestrator()
+    state = orch.start_conversation()
+    response = orch.send_message(state.conversation_id, "asdf qwerty zxcv banana")
+    assert response.citations == []
+    assert response.agent_name == AgentName.ESCALATION
+    assert state.handover_history[-1].reason == "no_kb_match"
+
+
+def test_confidence_follows_the_match_strength(make_orchestrator):
+    orch = make_orchestrator()
+
+    def confidence(question):
+        state = orch.start_conversation()
+        return orch.send_message(state.conversation_id, question).confidence
+
+    assert confidence("How do I regenerate my API key?") == 1.0
+    assert confidence("Our dashboard takes forever to load") < 0.5
