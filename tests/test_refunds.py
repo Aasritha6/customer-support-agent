@@ -1,0 +1,53 @@
+from models.schemas import AgentName, ConversationStatus
+
+REFUND_REQUEST = "I was charged twice for April, please refund me. My ID is CUST-1001."
+
+
+def ask(orch, *messages):
+    """Send messages in one new conversation. Returns the last reply and the state."""
+    state = orch.start_conversation()
+    for message in messages:
+        response = orch.send_message(state.conversation_id, message)
+    return response, state
+
+
+def test_only_the_first_of_three_requests_in_one_conversation_is_approved(make_orchestrator):
+    orch = make_orchestrator()
+    state = orch.start_conversation()
+    replies = [orch.send_message(state.conversation_id, REFUND_REQUEST) for _ in range(3)]
+
+    assert ["I've approved the refund" in r.content for r in replies] == [True, False, False]
+    assert [r.agent_name for r in replies[1:]] == [AgentName.ESCALATION, AgentName.ESCALATION]
+    assert state.handover_history[-1].reason == "refund_already_approved"
+
+
+def test_refund_is_remembered_in_a_new_conversation(make_orchestrator):
+    orch = make_orchestrator()
+    first, _ = ask(orch, REFUND_REQUEST)
+    second, state = ask(orch, REFUND_REQUEST)
+
+    assert "I've approved the refund" in first.content
+    assert "I've approved the refund" not in second.content
+    assert state.status == ConversationStatus.ESCALATED
+
+
+def test_refund_is_remembered_after_a_restart(make_orchestrator):
+    first, _ = ask(make_orchestrator(), REFUND_REQUEST)
+    second, _ = ask(make_orchestrator(), REFUND_REQUEST)  # new objects, same file on disk
+
+    assert "I've approved the refund" in first.content
+    assert "I've approved the refund" not in second.content
+
+
+def test_repeat_reply_quotes_the_amount_without_a_grounding_flag(make_orchestrator):
+    orch = make_orchestrator()
+    ask(orch, REFUND_REQUEST)
+    second, _ = ask(orch, REFUND_REQUEST)
+    assert "$99.00" in second.content
+    assert second.guardrail_flags == []
+
+
+def test_customer_without_a_duplicate_charge_is_not_refunded(make_orchestrator):
+    response, state = ask(make_orchestrator(), "I was charged twice, refund me. My ID is CUST-1003.")
+    assert response.agent_name == AgentName.ESCALATION
+    assert "approved" not in response.content

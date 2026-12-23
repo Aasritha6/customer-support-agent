@@ -3,6 +3,7 @@ __pycache__/
 .pytest_cache/
 .env
 data/*.jsonl
+data/*.db
 data/chroma/
 .venv/
 venv/

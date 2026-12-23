@@ -2,9 +2,10 @@
 
 Explains invoices, compares plans and runs simulated refunds against
 mock_data/customers.json. A verified duplicate charge up to
-`refund_auto_approve_limit` (config, $200 per KB-015) is refunded directly.
-Anything else (a manager request, an unverifiable charge, an amount over
-the limit) is escalated to a human.
+`refund_auto_approve_limit` (config, $200 per KB-015) is refunded directly,
+once: approved refunds are saved in agents/refund_store.py. Anything else (a
+manager request, an unverifiable charge, an amount over the limit, a charge
+that was already refunded) is escalated to a human.
 """
 from __future__ import annotations
 
@@ -12,12 +13,20 @@ import json
 from pathlib import Path
 
 from agents.base_agent import BaseAgent
+from agents.refund_store import RefundStore
 from models.schemas import AgentAction, AgentName, AgentResponse, ConversationState, RetrievedChunk, Urgency
 
 CUSTOMERS_PATH = Path(__file__).parent.parent / "mock_data" / "customers.json"
 
 MANAGER_PHRASES = ("manager", "supervisor", "speak to a human", "speak with a human")
 REFUND_PHRASES = ("refund", "charged twice", "double charge", "duplicate charge", "billed twice")
+
+ESCALATION_TEXT = (
+    "I can see this billing issue, and I want it handled properly. This is "
+    "outside what I'm authorized to resolve directly, so I'm escalating it "
+    "to a billing specialist with full context attached — you won't need to "
+    "repeat anything."
+)
 
 
 class BillingAgent(BaseAgent):
@@ -27,6 +36,7 @@ class BillingAgent(BaseAgent):
         super().__init__(*args, **kwargs)
         self._customers: dict = json.loads(CUSTOMERS_PATH.read_text())
         self.refund_limit: float = self.config.get("refund_auto_approve_limit", 200)
+        self.refunds = RefundStore()
 
     def handle(self, state: ConversationState, message: str) -> AgentResponse:
         text = message.lower()
@@ -78,25 +88,32 @@ class BillingAgent(BaseAgent):
             return self._escalate(state, "explicit_manager_request", urgency_override=Urgency.HIGH)
 
         account = self._lookup_account(state)
-        duplicate_amount = self._find_duplicate_charge(account)
+        duplicates = self._find_duplicate_charges(account)
+        if not duplicates:
+            return self._escalate(state, "unable_to_verify_charge")
 
-        if duplicate_amount is None:
-            return self._escalate(state, "unable_to_verify_charge_without_account_lookup")
-        if duplicate_amount > self.refund_limit:
-            return self._escalate(state, "refund_exceeds_agent_authority", urgency_override=Urgency.MEDIUM)
+        for charge in duplicates:
+            if charge["amount"] > self.refund_limit:
+                return self._escalate(state, "refund_exceeds_agent_authority", urgency_override=Urgency.MEDIUM)
+            if self.refunds.record(account["customer_id"], charge["id"], charge["amount"]):
+                return self._approve_refund(state, charge["amount"], handover_target)
 
-        verification_chunk = RetrievedChunk(
-            article_id="ACCOUNT-VERIFICATION",
-            title="Mock billing system lookup",
-            category="internal",
+        amount = duplicates[-1]["amount"]
+        return self._escalate(
+            state,
+            "refund_already_approved",
             content=(
-                f"Verified duplicate charge of ${duplicate_amount:.2f} found in billing "
-                f"records for this account."
+                f"A refund for the duplicate ${amount:.2f} charge on this account was already "
+                f"approved, so I can't approve it again. I'm passing this to a billing "
+                f"specialist who can check on it."
             ),
-            score=1.0,
+            evidence=[self._account_evidence(amount)],
         )
+
+    def _approve_refund(self, state: ConversationState, amount: float, handover_target) -> AgentResponse:
+        evidence = self._account_evidence(amount)
         content = (
-            f"I found and verified a duplicate charge of ${duplicate_amount:.2f} on your "
+            f"I found and verified a duplicate charge of ${amount:.2f} on your "
             f"account. I've approved the refund — per our refund policy [KB-015], it will "
             f"post to your original payment method within 5-10 business days."
         )
@@ -107,7 +124,7 @@ class BillingAgent(BaseAgent):
                 agent_name=self.name,
                 content=content,
                 citations=["KB-015"],
-                retrieved_chunks=[verification_chunk],
+                retrieved_chunks=[evidence],
                 action=AgentAction.HANDOVER,
                 handover_target=handover_target,
                 handover_reason="cross_domain_technical_question",
@@ -118,26 +135,39 @@ class BillingAgent(BaseAgent):
             agent_name=self.name,
             content=content,
             citations=["KB-015"],
-            retrieved_chunks=[verification_chunk],
+            retrieved_chunks=[evidence],
             action=AgentAction.RESPOND,
             entities=state.entities,
             confidence=0.9,
         )
 
+    @staticmethod
+    def _account_evidence(amount: float) -> RetrievedChunk:
+        """The verified amount, in the form the output grounding check reads."""
+        return RetrievedChunk(
+            article_id="ACCOUNT-VERIFICATION",
+            title="Mock billing system lookup",
+            category="internal",
+            content=f"Verified duplicate charge of ${amount:.2f} found in billing records for this account.",
+            score=1.0,
+        )
+
     def _escalate(
-        self, state: ConversationState, reason: str, confidence: float = 0.5, urgency_override: Urgency | None = None
+        self,
+        state: ConversationState,
+        reason: str,
+        confidence: float = 0.5,
+        urgency_override: Urgency | None = None,
+        content: str = ESCALATION_TEXT,
+        evidence: list[RetrievedChunk] | None = None,
     ) -> AgentResponse:
         entities = state.entities
         if urgency_override is not None:
             entities = state.entities.merge(state.entities.__class__(urgency=urgency_override))
         return AgentResponse(
             agent_name=self.name,
-            content=(
-                "I can see this billing issue, and I want it handled properly. This is "
-                "outside what I'm authorized to resolve directly, so I'm escalating it "
-                "to a billing specialist with full context attached — you won't need to "
-                "repeat anything."
-            ),
+            content=content,
+            retrieved_chunks=evidence or [],
             action=AgentAction.ESCALATE,
             handover_target=AgentName.ESCALATION,
             handover_reason=reason,
@@ -153,19 +183,16 @@ class BillingAgent(BaseAgent):
         return None
 
     @staticmethod
-    def _find_duplicate_charge(account: dict | None) -> float | None:
-        """Returns the amount of a verified duplicate charge, or None if no
-        account could be matched / no duplicate is found in billing records.
-        Per KB-015, refunds require verifying the charge in the billing
-        system first — no verified account means no auto-approval, full stop.
-        """
+    def _find_duplicate_charges(account: dict | None) -> list[dict]:
+        """Charges with the same date and amount as an earlier one. KB-015 says
+        a charge must be verified first, so no matched account means no refund."""
         if not account:
-            return None
-        charges = account.get("recent_charges", [])
-        seen: dict[tuple, bool] = {}
-        for charge in charges:
+            return []
+        seen = set()
+        duplicates = []
+        for charge in account["recent_charges"]:
             key = (charge["date"], charge["amount"])
             if key in seen:
-                return charge["amount"]
-            seen[key] = True
-        return None
+                duplicates.append(charge)
+            seen.add(key)
+        return duplicates
