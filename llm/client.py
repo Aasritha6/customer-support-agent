@@ -81,7 +81,7 @@ class MockLLMClient(LLMClient):
 
     BILLING_KW = [
         "invoice", "charge", "refund", "billing", "payment", "upgrade",
-        "downgrade", "plan", "subscription", "price", "pricing", "card",
+        "downgrade", "plan", "subscription", "billed", "money back", "price", "pricing", "card",
         "manager", "supervisor",
     ]
     TECHNICAL_KW = [
@@ -165,12 +165,11 @@ class MockLLMClient(LLMClient):
         text = query.lower()
         words = set(re.findall(r"[a-z0-9]+", text))
         plan = next((p for p in ("enterprise", "pro", "free") if p in words), "")
-        cust_match = re.search(r"\b(cust[-_]?\d{3,}|c-\d{3,})\b", text)
         sentiment = "frustrated" if self._score(text, self.FRUSTRATED_KW) > 0 else "neutral"
         urgency = "high" if words & {"immediately", "now", "urgent", "manager"} else "low"
         products = [p for p in ("aws", "gcp", "azure", "sso", "cloudwatch", "webhook", "api") if p in words]
         return (
-            f"plan={plan}|customer_id={cust_match.group(1) if cust_match else ''}|"
+            f"plan={plan}|"
             f"sentiment={sentiment}|urgency={urgency}|products={','.join(products)}"
         )
 

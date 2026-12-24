@@ -20,15 +20,34 @@ from models.schemas import AgentAction, AgentName, AgentResponse, ConversationSt
 CUSTOMERS_PATH = Path(__file__).parent.parent / "mock_data" / "customers.json"
 
 MANAGER_PHRASES = ("manager", "supervisor", "speak to a human", "speak with a human")
-DOUBLE_CHARGE_PHRASES = ("charged twice", "double charge", "duplicate charge", "billed twice")
-# Sentences that mention refunds without asking for one.
-REFUND_INFO_RE = re.compile(
-    r"policy|how long|how (do|does)|when (will|do|does)|do you (offer|give|issue|allow)|"
-    r"thank|(don.?t|do not) (want|need)"
+
+# A direct request: "I want a refund", "can I get my money back", "please refund me".
+A_REFUND = r"(an?|my|our|the) (\w+ )?(refund|money back)(?! policy)"
+ASK_RE = re.compile(
+    rf"\b(i|we)('d|'m| would| am)? (want|need|like|request|requesting)( to (get|have|request))? {A_REFUND}"
+    rf"|\b(can|could|may) (i|we) (please )?(get|have) {A_REFUND}"
+    rf"|(^|please |(can|could|would|will) you )(give me|issue|process) {A_REFUND}"
+    r"|(^|please |(can|could|would|will) you )refund (me|us|my|our|the|this|it)\b"
+)
+REFUSAL_RE = re.compile(
+    r"\b(don't|do not|not|no longer|never) (want|need|ask\w*|request\w*|issue|process)( \w+){0,3} (refund|money back)"
+    r"|\b(don't|do not) refund|\bno refund"
+)
+# Anything that may be about getting money back.
+MENTION_RE = re.compile(
+    r"refund|money back|(charged|billed)( me)? (twice|double|two times)|(double|duplicate)[- ]charge"
+)
+# Questions and thanks, which must never approve a refund.
+QUESTION_RE = re.compile(
+    r"^(is|are|has|was i)\b"
+    r"|\b(what|when|why|how|where|who|which|whether|if|do you|does|did|will i|explain|policy|rules|thanks? (you )?for)\b"
 )
 
 NO_ID_RE = re.compile(r"\b(don.?t|do not|can.?t|cannot) (know|have|remember|find)")
-CANCEL_RE = re.compile(r"\b(never ?mind|forget it|(don.?t|do not) (want|need))")
+YES_RE = re.compile(r"(yes|yeah|yep|sure|ok|okay|go ahead|please do)( please| thanks| thank you)?")
+CANCEL_RE = re.compile(
+    r"^\s*no(pe)?\b(?! idea)|\b(never ?mind|forget it|cancel (it|that)|changed my mind|no longer|(don.?t|do not) (want|need|refund))"
+)
 
 ESCALATION_TEXT = (
     "I can see this billing issue, and I want it handled properly. This is "
@@ -38,13 +57,23 @@ ESCALATION_TEXT = (
 )
 
 
-def is_refund_request(message: str) -> bool:
-    """True if the customer wants money back, False for a question about refunds."""
-    text = message.lower()
-    if any(phrase in text for phrase in DOUBLE_CHARGE_PHRASES):
-        return True
-    sentences = re.split(r"[.?!]", text)
-    return any("refund" in s and not REFUND_INFO_RE.search(s) for s in sentences)
+def refund_intent(message: str) -> str:
+    """"yes" if the customer asks for a refund, "unsure" if they only mention a
+    refund or a double charge, "no" for a refusal, a question or anything else."""
+    text = message.lower().replace("\u2019", "'")
+    if REFUSAL_RE.search(text):
+        return "no"
+    intent = "no"
+    # Look at each part alone: "Please refund me, how long will it take?" asks,
+    # even though its second part is a question.
+    for part in re.split(r"[.,;?!]\s*|\b(?:and|but)\s+", text):
+        ask = ASK_RE.search(part)
+        if ask and not QUESTION_RE.search(part[:ask.start()]):
+            # "If I cancel, can I get a refund?" is not a request yet.
+            return "unsure" if re.search(r"\bif\b", text) else "yes"
+        if MENTION_RE.search(part) and not QUESTION_RE.search(part):
+            intent = "unsure"
+    return intent
 
 
 class BillingAgent(BaseAgent):
@@ -60,17 +89,22 @@ class BillingAgent(BaseAgent):
         text = message.lower()
         handover_target = self.detect_handover(message)
 
-        if state.refund_needs_customer_id and CANCEL_RE.search(text):
-            state.refund_needs_customer_id = False
+        intent = refund_intent(message)
+        pending = state.refund_needs_customer_id or state.refund_needs_confirmation
+        if pending and intent != "yes" and CANCEL_RE.search(text):
+            state.refund_needs_customer_id = state.refund_needs_confirmation = False
             return self._respond_or_hand_over(state, "Okay, I won't go ahead with that refund.", handover_target)
 
-        # Billing asked for a customer ID earlier: carry on once we have it, or
-        # once the customer says they can't give one.
-        refund_can_continue = state.refund_needs_customer_id and (
-            state.entities.customer_id or NO_ID_RE.search(text)
-        )
-        if refund_can_continue or is_refund_request(message):
-            return self._handle_refund(state, message, handover_target)
+        if state.refund_needs_confirmation:
+            state.refund_needs_confirmation = False
+            if YES_RE.fullmatch(re.sub(r"[,.!]", "", text).strip()):
+                intent = "yes"
+        elif state.refund_needs_customer_id and (state.entities.customer_id or NO_ID_RE.search(text)):
+            # Sending the ID we asked for means yes, unless it comes with a new question.
+            intent = "unsure" if QUESTION_RE.search(text) else "yes"
+
+        if intent != "no":
+            return self._handle_refund(state, message, handover_target, sure=intent == "yes")
 
         citations = self.retrieve_context(state, message, top_k=3)
         if not citations and not handover_target:
@@ -108,7 +142,7 @@ class BillingAgent(BaseAgent):
         )
 
     # -- refund handling -------------------------------------------------------
-    def _handle_refund(self, state: ConversationState, message: str, handover_target) -> AgentResponse:
+    def _handle_refund(self, state: ConversationState, message: str, handover_target, sure: bool) -> AgentResponse:
         text = message.lower()
         already_asked_for_id = state.refund_needs_customer_id
         state.refund_needs_customer_id = False
@@ -124,6 +158,15 @@ class BillingAgent(BaseAgent):
                 state,
                 "I can help with that refund. What is your customer ID (for example CUST-1234)? "
                 "I need it to check the charge.",
+                handover_target,
+            )
+
+        if not sure:
+            state.refund_needs_confirmation = True
+            return self._respond_or_hand_over(
+                state,
+                "Do you want me to refund a duplicate charge on your account, if I find one? "
+                "Please reply yes or no.",
                 handover_target,
             )
 

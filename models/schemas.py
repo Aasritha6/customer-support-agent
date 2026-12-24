@@ -154,6 +154,8 @@ class ConversationState(BaseModel):
     status: ConversationStatus = ConversationStatus.OPEN
     # True after billing asked for a customer ID to finish a refund.
     refund_needs_customer_id: bool = False
+    # True after billing asked "do you want a refund?" and is waiting for a yes.
+    refund_needs_confirmation: bool = False
     handover_history: list[HandoverPayload] = Field(default_factory=list)
     created_at: str = Field(default_factory=now_iso)
     updated_at: str = Field(default_factory=now_iso)

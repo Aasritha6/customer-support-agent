@@ -64,6 +64,11 @@ a customer ID goes to billing if billing is waiting for one (`refund_needs_custo
 `refund_auto_approve_limit` ($200, matching KB-015). Manager requests, unverified charges and
 larger amounts are escalated. If the customer ID is missing, billing asks for it once.
 
+**Unsure means ask.** `refund_intent` in `agents/billing_agent.py` returns yes, unsure or no. Only a
+direct request ("please refund me") counts as yes. "I was charged twice" is unsure, so billing asks
+before refunding. Questions and refusals never start a refund. A customer who sends the ID billing
+asked for is taken to want the refund, unless the message also has a new question.
+
 **Each charge is refunded once.** Approved refunds go into a SQLite table with the primary key
 (customer_id, charge_id). `INSERT OR IGNORE` checks and saves in one step, so two requests at the
 same time can't both succeed. A repeat is escalated.

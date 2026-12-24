@@ -8,6 +8,8 @@ not a hardcoded if/else chain — changing routing policy is a config edit.
 """
 from __future__ import annotations
 
+import re
+
 from agents.base_agent import BaseAgent
 from models.schemas import (
     AgentAction,
@@ -71,7 +73,7 @@ class TriageAgent(BaseAgent):
             "TASK: EXTRACT_ENTITIES\n"
             "Extract entities from this CloudDash support message. Respond in "
             "EXACTLY this pipe-delimited format with no extra text:\n"
-            "plan=<Free|Pro|Enterprise|>|customer_id=<id or empty>|"
+            "plan=<Free|Pro|Enterprise|>|"
             "sentiment=<neutral|frustrated|satisfied>|urgency=<low|medium|high>|"
             "products=<comma-separated product/integration mentions, or empty>\n"
             f"QUERY: {message}\n"
@@ -81,15 +83,13 @@ class TriageAgent(BaseAgent):
 
         sentiment_raw = fields.get("sentiment", "").strip().lower()
         urgency_raw = fields.get("urgency", "").strip().lower()
-        # The ID decides which account gets refunded, so only accept one the
-        # customer actually typed, never one the model made up.
-        customer_id = fields.get("customer_id", "").strip().upper()
-        if customer_id not in message.upper():
-            customer_id = ""
+        # The ID decides which account gets refunded, so read it from the message
+        # itself instead of trusting the model. Accepts CUST-1001, cust_1001, CUST1001.
+        id_match = re.search(r"\bCUST[-_ ]?(\d{3,})\b", message.upper())
         products = [p.strip() for p in fields.get("products", "").split(",") if p.strip()]
 
         return ExtractedEntities(
-            customer_id=customer_id or None,
+            customer_id=f"CUST-{id_match.group(1)}" if id_match else None,
             plan=fields.get("plan", "").strip() or None,
             product_refs=products,
             sentiment=Sentiment(sentiment_raw) if sentiment_raw in VALID_SENTIMENTS else Sentiment.NEUTRAL,
