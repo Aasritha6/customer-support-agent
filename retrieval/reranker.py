@@ -13,7 +13,7 @@ import re
 from llm.client import LLMClient
 from models.schemas import ExtractedEntities
 
-logger = logging.getLogger("clouddash.reranker")
+logger = logging.getLogger("support.reranker")
 
 
 def llm_rerank(

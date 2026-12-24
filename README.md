@@ -1,4 +1,4 @@
-# CloudDash Support
+# Customer Support Agent
 
 A customer-support bot for a fictional cloud monitoring company. Four agents (triage, technical,
 billing, escalation) answer from a 20-article knowledge base, approve simple refunds, and pass

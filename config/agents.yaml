@@ -1,4 +1,4 @@
-# CloudDash multi-agent support system — agent configuration.
+# Customer support agent — agent configuration.
 #
 # Prompts, KB category scope, routing rules and handover keywords for every
 # agent live here, not in code. orchestration/agent_registry.py loads this

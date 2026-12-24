@@ -1,4 +1,4 @@
-"""Streamlit chat UI for the CloudDash support API.
+"""Streamlit chat UI for the customer support API.
 
 Run the API first (uvicorn api.main:app --port 8000), then:
     streamlit run ui/app.py
@@ -25,7 +25,7 @@ EXAMPLES = [
     "Does CloudDash integrate with Datadog?",
 ]
 
-st.set_page_config(page_title="CloudDash Support", layout="wide")
+st.set_page_config(page_title="Customer Support Agent", layout="wide")
 st.markdown(
     """
     <style>
@@ -83,7 +83,7 @@ with st.sidebar:
         st.json(api("GET", f"/conversations/{conv_id}/trace"))
 
 # -- chat -------------------------------------------------------------------
-st.title("CloudDash Support")
+st.title("Customer Support Agent")
 st.caption("Triage, technical, billing and escalation agents that cite a 20-article knowledge base.")
 
 if not st.session_state.messages:

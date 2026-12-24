@@ -46,7 +46,7 @@ class _JsonFormatter(logging.Formatter):
 
 
 def configure_logging(level: int = logging.INFO) -> None:
-    root = logging.getLogger("clouddash")
+    root = logging.getLogger("support")
     if root.handlers:
         return
     handler = logging.StreamHandler(sys.stdout)
@@ -56,7 +56,7 @@ def configure_logging(level: int = logging.INFO) -> None:
 
 
 configure_logging()
-_logger = logging.getLogger("clouddash.trace")
+_logger = logging.getLogger("support.trace")
 
 
 class TraceLogger:

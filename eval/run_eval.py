@@ -50,7 +50,7 @@ def main() -> None:
     parser.add_argument("--held-out", action="store_true")
     args = parser.parse_args()
 
-    logging.getLogger("clouddash").setLevel(logging.WARNING)
+    logging.getLogger("support").setLevel(logging.WARNING)
     llm = MockLLMClient()
     orchestrator = Orchestrator(llm, load_retriever(MockEmbeddingClient(), llm))
 

@@ -28,7 +28,7 @@ from observability.logger import trace_logger
 from orchestration.agent_registry import build_registry, load_config
 from retrieval.hybrid_retriever import HybridRetriever
 
-logger = logging.getLogger("clouddash.orchestrator")
+logger = logging.getLogger("support.orchestrator")
 
 # Max agent hops per message, so a bad handover rule can't loop forever.
 MAX_HOPS = 12
