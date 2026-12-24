@@ -1,5 +1,4 @@
-# Extra packages for a real model (GROQ_API_KEY set). Large: pulls in PyTorch.
+# Extra packages for semantic search with a real model. Large: pulls in PyTorch.
 -r requirements.txt
-langchain-openai>=0.1.0
 langchain-huggingface>=0.0.1
 sentence-transformers>=2.2.0

@@ -1,7 +1,8 @@
 """Embedding clients.
 
 - `HuggingFaceEmbeddingClient`: local sentence-transformers model
-  (all-MiniLM-L6-v2) via langchain-huggingface. Used when GROQ_API_KEY is set.
+  (all-MiniLM-L6-v2) via langchain-huggingface. Used when GROQ_API_KEY is set
+  and EMBEDDINGS=minilm.
 - `MockEmbeddingClient`: hashed bag-of-words vector, L2-normalised. Not
   semantic (no paraphrase matching), but deterministic and offline, and it
   still exercises Chroma, RRF and reranking the same way.
@@ -116,14 +117,14 @@ class MockEmbeddingClient(EmbeddingClient):
 
 
 def get_embedding_client() -> EmbeddingClient:
-    """Factory: real HuggingFace embeddings if a key is configured, mock otherwise.
+    """Factory: hashed vectors, unless a key is set and EMBEDDINGS=minilm.
 
-    Mirrors `llm.client.get_llm_client()` exactly, checking `GROQ_API_KEY` 
-    to see if we are in "real" mode, but doesn't actually need the key itself.
+    Set EMBEDDINGS=minilm to use the Hugging Face model. It needs requirements-llm.txt,
+    which pulls in PyTorch and does not fit on a small server.
     """
     from dotenv import load_dotenv
     load_dotenv()
-    if os.getenv("GROQ_API_KEY"):
+    if os.getenv("GROQ_API_KEY") and os.getenv("EMBEDDINGS") == "minilm":
         try:
             return HuggingFaceEmbeddingClient()
         except Exception as exc:  # noqa: BLE001 - fall back rather than crash the app

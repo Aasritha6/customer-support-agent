@@ -178,7 +178,7 @@ class BillingAgent(BaseAgent):
         for charge in duplicates:
             if charge["amount"] > self.refund_limit:
                 return self._escalate(state, "refund_exceeds_agent_authority", urgency_override=Urgency.MEDIUM)
-            if self.refunds.record(account["customer_id"], charge["id"], charge["amount"]):
+            if self.refunds.record(account["customer_id"], charge["id"], charge["amount"], state.visitor_id):
                 return self._approve_refund(state, charge["amount"], handover_target)
 
         amount = duplicates[-1]["amount"]
