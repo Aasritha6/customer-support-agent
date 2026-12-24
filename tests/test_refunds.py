@@ -100,6 +100,8 @@ def test_request_for_money_is_approved(make_orchestrator, message):
     "What happens if a customer gets charged twice?",
     "What is your policy if someone is charged twice?",
     "Why was I charged twice? I do not want a refund.",
+    "I don't think I need a refund",
+    "I do not think we want a refund",
     "What is your refund policy?",
     "How long do refunds take?",
     "When will I get my refund?",

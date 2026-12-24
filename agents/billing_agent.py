@@ -30,7 +30,7 @@ ASK_RE = re.compile(
     r"|(^|please |(can|could|would|will) you )refund (me|us|my|our|the|this|it)\b"
 )
 REFUSAL_RE = re.compile(
-    r"\b(don't|do not|not|no longer|never) (want|need|ask\w*|request\w*|issue|process)( \w+){0,3} (refund|money back)"
+    r"\b(don't|do not|not|no longer|never) (think (i|we) )?(want|need|ask\w*|request\w*|issue|process)( \w+){0,3} (refund|money back)"
     r"|\b(don't|do not) refund|\bno refund"
 )
 # Anything that may be about getting money back.
