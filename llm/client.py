@@ -19,6 +19,10 @@ from typing import Optional
 logger = logging.getLogger("support.llm")
 
 
+class KeyRejected(RuntimeError):
+    """The provider did not accept the API key."""
+
+
 class LLMClient(ABC):
     @abstractmethod
     def complete(self, system: str, prompt: str, max_tokens: int = 600) -> str:
@@ -33,14 +37,15 @@ REASONING_TOKENS = 1000
 class GroqLLMClient(LLMClient):
     """Wraps LangChain's `ChatOpenAI` pointed at Groq's API.
 
-    Requires `GROQ_API_KEY` in the environment. Model defaults to
+    Uses `api_key` (a visitor's own key), or `GROQ_API_KEY` if none is given. Model defaults to
     `openai/gpt-oss-120b` but is overridable via `GROQ_MODEL`.
     """
 
-    def __init__(self, model: Optional[str] = None):
+    def __init__(self, model: Optional[str] = None, api_key: Optional[str] = None):
         try:
             from langchain_core.messages import HumanMessage, SystemMessage
             from langchain_openai import ChatOpenAI
+            from openai import AuthenticationError
         except ImportError as exc:  # pragma: no cover
             raise RuntimeError(
                 "langchain-openai is not installed. Run "
@@ -48,16 +53,17 @@ class GroqLLMClient(LLMClient):
                 "or unset GROQ_API_KEY to fall back to MockLLMClient."
             ) from exc
 
-        api_key = os.getenv("GROQ_API_KEY")
-        if not api_key:
+        self.api_key = api_key or os.getenv("GROQ_API_KEY")
+        if not self.api_key:
             raise RuntimeError("GROQ_API_KEY is not set.")
 
         self._SystemMessage = SystemMessage
         self._HumanMessage = HumanMessage
+        self._AuthenticationError = AuthenticationError
         self.model_name = model or os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
         self._model = ChatOpenAI(
             model=self.model_name,
-            api_key=api_key,
+            api_key=self.api_key,
             base_url="https://api.groq.com/openai/v1",
             temperature=0.2,
         )
@@ -65,7 +71,10 @@ class GroqLLMClient(LLMClient):
     def complete(self, system: str, prompt: str, max_tokens: int = 600) -> str:
         bound = self._model.bind(max_tokens=max_tokens + REASONING_TOKENS)
         messages = [self._SystemMessage(content=system), self._HumanMessage(content=prompt)]
-        response = bound.invoke(messages)
+        try:
+            response = bound.invoke(messages)
+        except self._AuthenticationError:
+            raise KeyRejected("Groq rejected the API key.") from None
         return (response.content or "").strip()
 
 

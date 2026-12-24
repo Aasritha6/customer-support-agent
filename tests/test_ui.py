@@ -46,19 +46,32 @@ def test_page_says_when_the_mock_model_is_used():
     assert any("mock model" in box.value for box in open_page().info)
 
 
-def test_limit_message_then_the_mock_model(monkeypatch):
-    class PretendRealModel(LLMClient):
-        model_name = "pretend"
+class PretendRealModel(LLMClient):
+    model_name = "pretend"
 
-        def complete(self, system, prompt, max_tokens=600):
-            return MockLLMClient().complete(system, prompt, max_tokens)
+    def complete(self, system, prompt, max_tokens=600):
+        return MockLLMClient().complete(system, prompt, max_tokens)
 
+
+def test_over_the_limit_the_mock_model_carries_on_with_the_chat(monkeypatch):
     monkeypatch.setattr("llm.client.get_llm_client", PretendRealModel)
     monkeypatch.setattr(daily_limits, "LIMITS", daily_limits.DailyLimits("test", per_visitor=1, total=9))
     page = open_page()
-    say(page, "How do I add a team member?")
-    page.chat_input[0].set_value("And how do I remove one?").run()
-    assert "your limit of 1" in page.warning[0].value
-    next(b for b in page.button if b.label == "Continue with the mock model").click().run()
-    assert any("mock model" in box.value for box in page.info)
-    assert say(page, REFUND)
+    say(page, "My ID is CUST-1001 and I have a billing question.")
+    assert not page.warning
+    # The second message is over the limit. The mock model still knows the customer ID.
+    assert "approved the refund" in say(page, "I was charged twice for April, please refund me.")
+    assert "your limit of 1" in page.warning[0].value and "your own key" in page.warning[0].value
+    assert "mock model" in page.session_state.messages[-1]["meta"]
+    assert len(page.session_state.messages) == 4
+
+
+def test_mock_model_answers_when_the_real_one_is_down(monkeypatch):
+    class Down(PretendRealModel):
+        def complete(self, system, prompt, max_tokens=600):
+            raise ConnectionError("down")
+
+    monkeypatch.setattr("llm.client.get_llm_client", Down)
+    page = open_page()
+    assert "approved the refund" in say(page, REFUND)
+    assert "can't be reached" in page.warning[0].value

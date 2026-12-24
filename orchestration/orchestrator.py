@@ -14,7 +14,7 @@ from agents.base_agent import BaseAgent
 from guardrails.input_guardrails import check_input
 from guardrails.output_guardrails import apply_output_guardrails
 from handover.handover_manager import HandoverManager
-from llm.client import LLMClient
+from llm.client import KeyRejected, LLMClient
 from models.schemas import (
     AgentAction,
     AgentName,
@@ -35,7 +35,9 @@ MAX_HOPS = 12
 
 
 class Orchestrator:
-    def __init__(self, llm: LLMClient, retriever: HybridRetriever):
+    def __init__(self, llm: LLMClient, retriever: HybridRetriever,
+                 conversations: Optional[dict[str, ConversationState]] = None):
+        """Pass another bot's `conversations` to let this one carry on with them."""
         self.llm = llm
         self.retriever = retriever
         self.config = load_config()
@@ -46,7 +48,7 @@ class Orchestrator:
         }
         fallback = AgentName(self.config.get("routing_defaults", {}).get("fallback_agent", "escalation"))
         self.handover_manager = HandoverManager(fallback_agent=fallback)
-        self._conversations: dict[str, ConversationState] = {}
+        self._conversations = {} if conversations is None else conversations
 
     # -- conversation lifecycle ----------------------------------------------
     def start_conversation(self, visitor_id: str = "") -> ConversationState:
@@ -116,9 +118,11 @@ class Orchestrator:
         trace_logger.log(state.conversation_id, "agent_invocation_start", agent=agent_name.value)
         try:
             response = self.agents[agent_name].handle(state, message)
+        except KeyRejected:
+            raise  # every agent would fail, so the visitor has to know
         except Exception as exc:  # noqa: BLE001 - one broken agent must not kill the conversation
             logger.exception("Agent %s raised during handle()", agent_name.value)
-            trace_logger.log(state.conversation_id, "agent_error", agent=agent_name.value, error=str(exc))
+            trace_logger.log(state.conversation_id, "agent_error", agent=agent_name.value, error=type(exc).__name__)
             response = AgentResponse(
                 agent_name=agent_name,
                 content="",

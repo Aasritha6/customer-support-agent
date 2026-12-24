@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 import redis
 
 TWO_DAYS = 2 * 24 * 3600
+WHAT_NEXT = "It starts again at midnight UTC. To carry on now, add your own key in the sidebar."
 
 
 class DailyLimits:
@@ -32,12 +33,12 @@ class DailyLimits:
         if self._add(mine, cost) > self.per_visitor:
             self._add(mine, -cost)
             return (f"You've reached your limit of {self.per_visitor} live requests a day on this free demo. "
-                    "It starts again at midnight UTC.")
+                    f"{WHAT_NEXT}")
         if self._add(everyone, cost) > self.total:
             self._add(everyone, -cost)
             self._add(mine, -cost)
             return ("This free demo has reached the shared limit for live requests today. "
-                    "It starts again at midnight UTC.")
+                    f"{WHAT_NEXT}")
         return ""
 
     def _add(self, key: str, amount: int) -> int:
