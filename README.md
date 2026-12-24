@@ -33,6 +33,18 @@ The demo runs on a free server, so the first load can take a minute.
 - Blocks prompt-injection and off-topic messages that match its filter, hides emails and phone
   numbers, and adds a warning when a dollar amount or percentage is not in the source text.
 
+## Use your own key
+
+Nobody needs a key to try the live demo. After the free messages,
+the mock model carries on with the same chat and every reply says so. To carry on with the real model, open "Use your own
+key" in the sidebar and add your own Groq key. The demo's limits then don't apply, and its own key is
+never used for you, even if yours fails.
+
+Your key is kept only in your browser session's memory on the server. It is passed along as a function
+argument (`ui/own_key.py`), and never put in a global variable, an environment variable, a shared
+cache, a log or a file. A test lets two visitors use the app at the same time and checks which key every
+request carried.
+
 ## Run it
 
 Works with no API key. A rule-based mock model and hashed mock embeddings are used instead.
@@ -122,7 +134,7 @@ Prompts, routing and keywords are in `config/agents.yaml`. Design notes are in
   bot is unsure whether you want money back, it asks before refunding.
 - There is no login. Anyone who types a customer ID is treated as that customer.
 - The chat page limits live messages per visitor and per day (`guardrails/daily_limits.py`), then
-  offers the mock model. A visitor is recognised by a hash of their IP address, so people on one
+  switches to the mock model. A visitor is recognised by a hash of their IP address, so people on one
   network share a limit. The API has no limit, so run it locally only.
 - Conversations are kept in memory and are lost on restart. Refunds are kept.
 - Personal data is found with regular expressions only.
