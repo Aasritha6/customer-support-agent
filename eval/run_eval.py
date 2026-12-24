@@ -1,10 +1,11 @@
 """Measure how the relevance cutoff changes the answers (mock mode, no API key).
 
     python -m eval.run_eval              # try every cutoff on the tuning questions
-    python -m eval.run_eval --held-out   # score the chosen cutoff on both sets
+    python -m eval.run_eval --held-out   # score both sets with no cutoff (0) and the chosen one
 
-A question counts as correct if the reply cites the expected article, or cites
-nothing when the knowledge base has no answer (expected = null).
+A question counts as correct if the expected article is among those cited (up to
+three, in any position), or if nothing is cited when expected is null, meaning
+the knowledge base has no answer.
 """
 from __future__ import annotations
 
@@ -55,7 +56,8 @@ def main() -> None:
 
     if args.held_out:
         for name in ("tune", "held_out"):
-            print(f"{name}, cutoff {MIN_RELEVANCE}: {evaluate(orchestrator, QUESTIONS[name], MIN_RELEVANCE)}")
+            for cutoff in (0, MIN_RELEVANCE):  # 0 keeps every article: the "no cutoff" baseline
+                print(f"{name}, cutoff {cutoff}: {evaluate(orchestrator, QUESTIONS[name], cutoff)}")
     else:
         for cutoff in range(6):
             print(f"cutoff {cutoff}: {evaluate(orchestrator, QUESTIONS['tune'], cutoff)}")

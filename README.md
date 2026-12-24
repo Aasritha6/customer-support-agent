@@ -12,10 +12,11 @@ the rest to a human queue.
 
 - Routes every message to the right agent. If a message has two parts ("is my SSO issue fixed, and
   upgrade me to Enterprise"), both agents answer in one reply.
-- Answers from the knowledge base and lists the articles it used. If no article matches, it
-  escalates instead of guessing.
+- Answers from the knowledge base and lists the articles it used. If no article scores above the
+  cutoff, it escalates. It can still answer a question it should not: see Known limits.
 - Refunds a verified duplicate charge up to $200, once. It asks for the customer ID if it is
-  missing. Repeats, larger amounts and manager requests go to a human queue (a JSONL file).
+  missing, and asks "do you want a refund?" if the message only mentions a double charge.
+  Repeats, larger amounts and manager requests go to a human queue (a JSONL file).
 - Blocks prompt-injection and off-topic messages that match its filter, hides emails and phone
   numbers, and adds a warning when a dollar amount or percentage is not in the source text.
 
@@ -49,7 +50,9 @@ To use a real model, `pip install -r requirements-llm.txt`, copy `.env.example` 
 
 30 labelled questions (`eval/questions.json`) check two things: does the reply cite the right
 article, and does it cite nothing when the knowledge base has no answer. I used 20 questions to
-choose the relevance cutoff and scored the other 10 only after choosing it.
+choose the relevance cutoff and scored the other 10 only after choosing it. "Right article cited"
+means it is among the articles cited, at most three per agent. It may not be the first one. Run
+`python -m eval.run_eval --held-out` to get the no-cutoff and cutoff 1 rows.
 
 | Mock mode | Right article cited | Unanswerable refused | Total |
 |---|---|---|---|
@@ -99,7 +102,8 @@ Prompts, routing and keywords are in `config/agents.yaml`. Design notes are in
   with an article can still get an answer: 2 of the 4 unanswerable held-out questions did.
 - An unrelated question in the middle of a conversation borrows words from earlier messages, so it
   can pass the cutoff.
-- Refund requests are found with keyword rules, so unusual wording can be missed or misread.
+- Refund requests are found with keyword rules, so unusual wording can be missed or misread. If the
+  bot is unsure whether you want money back, it asks before refunding.
 - There is no login. Anyone who types a customer ID is treated as that customer, and the API has no
   rate limit.
 - Conversations are kept in memory and are lost on restart. Refunds are kept.
