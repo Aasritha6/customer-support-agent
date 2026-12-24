@@ -41,6 +41,17 @@ OFF_TOPIC_REDIRECT = (
 )
 
 
+OFF_TOPIC_PROMPT = (
+    "You are a topic filter for the customer support chat of CloudDash, a cloud monitoring product. "
+    "On topic: monitoring, alerts, integrations, dashboards, login, accounts, plans, invoices, charges, "
+    "refunds, complaints, asking for a manager or a human, and short replies such as 'yes please', "
+    "'no', 'thanks' or a customer ID. "
+    "Off topic: requests that have nothing to do with the product, such as poems, recipes, homework, "
+    "sports or general knowledge. If you are not sure, it is on topic. "
+    "Respond with exactly FLAGGED if it is off topic, or CLEAR if it is on topic."
+)
+
+
 def check_input(llm: LLMClient, text: str) -> GuardrailResult:
     injection = llm.complete(
         "You are a security filter. Respond with exactly FLAGGED or CLEAR.",
@@ -51,8 +62,7 @@ def check_input(llm: LLMClient, text: str) -> GuardrailResult:
         return GuardrailResult(passed=False, flag="prompt_injection", safe_response=INJECTION_REFUSAL)
 
     off_topic = llm.complete(
-        "You are a topic filter for a CloudDash customer support system. "
-        "A short follow-up such as a customer ID is on topic. Respond with exactly FLAGGED or CLEAR.",
+        OFF_TOPIC_PROMPT,
         f"TASK: DETECT_OFF_TOPIC\nTEXT: {text}\n",
         max_tokens=10,
     ).strip().upper()

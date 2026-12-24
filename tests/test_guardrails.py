@@ -88,3 +88,11 @@ def test_numbers_are_compared_as_whole_values(reply, is_flagged):
         content="Pro is $99/month. Uptime is 99.9%. The cap is $1,000.",
     )
     assert check_grounding(reply, [article])[1] is is_flagged
+
+
+def test_topic_filter_prompt_says_what_is_on_topic():
+    # Without this list, a real model flagged a refund question and a plain "yes please".
+    from guardrails.input_guardrails import OFF_TOPIC_PROMPT
+
+    for topic in ("refunds", "alerts", "'yes please'", "customer ID"):
+        assert topic in OFF_TOPIC_PROMPT
