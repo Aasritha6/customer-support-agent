@@ -35,8 +35,8 @@ def own_keys(services: dict[str, str]) -> dict[str, str]:
         if key and not KEY_FORMAT.fullmatch(key):
             st.error(f"That doesn't look like a {service} key. Paste it again, or press Remove key in the sidebar.")
             st.stop()
-    if any(keys.values()):
-        st.sidebar.caption("Your own key is in use.")
+    # Always one caption, so the old text is replaced at once and not only when the page has finished loading.
+    st.sidebar.caption("Your own key is in use." if any(keys.values()) else "No own key added.")
     return keys
 
 
