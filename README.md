@@ -4,6 +4,8 @@ A customer-support bot for a fictional cloud monitoring company. Four agents (tr
 billing, escalation) answer from a 20-article knowledge base, approve simple refunds, and pass
 the rest to a human queue.
 
+**Live demo:** https://customer-support-agent-44ka.onrender.com (on a free server, so the first load can take a minute)
+
 ![A refund conversation: the bot asks for the customer ID, approves the refund once, and escalates the repeat](docs/refund-conversation.png)
 
 *Screenshot taken in mock mode (no API key). The customer and charge are made-up data.*
