@@ -16,7 +16,7 @@ import re
 from abc import ABC, abstractmethod
 from typing import Optional
 
-logger = logging.getLogger("clouddash.llm")
+logger = logging.getLogger("support.llm")
 
 
 class LLMClient(ABC):

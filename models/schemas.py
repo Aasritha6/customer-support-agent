@@ -1,4 +1,4 @@
-"""Typed data models shared across the CloudDash multi-agent system.
+"""Typed data models shared across the agents.
 
 Every module that crosses a boundary (agent <-> orchestrator, orchestrator <->
 API, agent <-> agent during handover) speaks in these Pydantic models rather

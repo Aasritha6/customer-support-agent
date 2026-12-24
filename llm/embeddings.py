@@ -17,7 +17,7 @@ from typing import Optional
 
 import numpy as np
 
-logger = logging.getLogger("clouddash.embeddings")
+logger = logging.getLogger("support.embeddings")
 
 MOCK_EMBEDDING_DIM = 256
 

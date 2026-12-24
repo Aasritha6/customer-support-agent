@@ -16,7 +16,7 @@ from chromadb.config import Settings
 from llm.embeddings import EmbeddingClient
 
 CHROMA_PATH = Path(__file__).parent.parent / "data" / "chroma"
-COLLECTION_NAME = "clouddash_kb"
+COLLECTION_NAME = "support_kb"
 
 
 class ChromaVectorStore:

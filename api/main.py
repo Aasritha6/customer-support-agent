@@ -1,4 +1,4 @@
-"""REST API for the CloudDash multi-agent support system.
+"""REST API for the customer support agent.
 
 Endpoints:
     POST /conversations                       -> start a conversation
@@ -22,8 +22,8 @@ from observability.logger import trace_logger
 from orchestration.orchestrator import Orchestrator
 
 app = FastAPI(
-    title="CloudDash Multi-Agent Support API",
-    description="Prototype multi-agent customer support system for CloudDash.",
+    title="Customer Support Agent API",
+    description="Prototype support bot for CloudDash, a made-up cloud monitoring company.",
     version="0.1.0",
 )
 

@@ -1,6 +1,6 @@
 """Chunking strategy for KB ingestion.
 
-CloudDash KB articles are short, single-topic how-to/policy documents
+The knowledge base articles are short, single-topic how-to/policy documents
 (typically 60-150 words). For content this size, splitting an article into
 multiple sub-chunks would fragment the procedural steps that make the
 content useful (e.g. a 5-step fix), hurting retrieval precision rather than

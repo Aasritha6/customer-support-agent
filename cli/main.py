@@ -1,4 +1,4 @@
-"""Terminal chat interface for the CloudDash multi-agent support system.
+"""Terminal chat interface for the customer support agent.
 
 Usage: python3 -m cli.main
 Type 'exit' or 'quit' to end the conversation. Type '/trace' to print the
@@ -18,7 +18,7 @@ def main() -> None:
     orchestrator = Orchestrator(llm, retriever)
     state = orchestrator.start_conversation()
 
-    print("CloudDash Support — type 'exit' to quit, '/trace' to inspect the trace log.")
+    print("Customer Support Agent — type 'exit' to quit, '/trace' to inspect the trace log.")
     print(f"(conversation_id: {state.conversation_id} | llm: {llm.__class__.__name__})\n")
 
     while True:
