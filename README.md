@@ -30,21 +30,24 @@ pip install -r requirements.txt
 python -m run_demo
 ```
 
-Chat UI (two terminals):
+Chat page, which runs the agents itself:
 
 ```bash
-uvicorn api.main:app --port 8000     # REST API, docs at /docs
 streamlit run ui/app.py
 ```
 
+REST API, with docs at `/docs`: `uvicorn api.main:app --port 8000`
+
 To see the refund flow, say "I was charged twice, can I get a refund?" and then give the ID
-`CUST-1001`. The refund is saved in `data/refunds.db`; delete that file to try again.
+`CUST-1001`. On the chat page, each browser session has its own refunds, so
+reload the page to try again. The API and the terminal chat share one list in `data/refunds.db`.
 
 Other commands: `pytest -q` (tests), `python -m cli.main` (terminal chat),
 `python -m eval.run_eval` (the results below).
 
-To use a real model, `pip install -r requirements-llm.txt`, copy `.env.example` to `.env` and set
-`GROQ_API_KEY`.
+To use a real model, copy `.env.example` to `.env` and set `GROQ_API_KEY`. Search then still uses
+hashed vectors, which match words, not meaning. For semantic search, also run
+`pip install -r requirements-llm.txt` (it pulls in PyTorch) and set `EMBEDDINGS=minilm`.
 
 ## Results
 
@@ -82,8 +85,8 @@ message
   with LangGraph and removed it because the flow is small enough to read as a loop.
 - **Triage runs on every message**, so a new topic reaches the right agent and a customer ID given
   late is still picked up. A vague follow-up stays with the current agent.
-- **Refunds** are rows in SQLite with the primary key (customer, charge). The database refuses a
-  second row, so a repeat is caught in a new conversation or after a restart
+- **Refunds** are rows in SQLite with the primary key (visitor, customer, charge). The database
+  refuses a second row, so a repeat is caught in a new conversation too
   (`agents/refund_store.py`).
 - **Search** uses embeddings (ChromaDB) and keywords (BM25), and joins the two rankings with
   Reciprocal Rank Fusion. Then one model call scores the shortlist 0-5, and articles below the
@@ -104,7 +107,9 @@ Prompts, routing and keywords are in `config/agents.yaml`. Design notes are in
   can pass the cutoff.
 - Refund requests are found with keyword rules, so unusual wording can be missed or misread. If the
   bot is unsure whether you want money back, it asks before refunding.
-- There is no login. Anyone who types a customer ID is treated as that customer, and the API has no
-  rate limit.
+- There is no login. Anyone who types a customer ID is treated as that customer.
+- The chat page limits live messages per visitor and per day (`guardrails/daily_limits.py`), then
+  offers the mock model. A visitor is recognised by a hash of their IP address, so people on one
+  network share a limit. The API has no limit, so run it locally only.
 - Conversations are kept in memory and are lost on restart. Refunds are kept.
 - Personal data is found with regular expressions only.

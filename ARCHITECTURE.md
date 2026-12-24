@@ -70,7 +70,7 @@ before refunding. Questions and refusals never start a refund. A customer who se
 asked for is taken to want the refund, unless the message also has a new question.
 
 **Each charge is refunded once.** Approved refunds go into a SQLite table with the primary key
-(customer_id, charge_id). `INSERT OR IGNORE` checks and saves in one step, so two requests at the
+(visitor_id, customer_id, charge_id). `INSERT OR IGNORE` checks and saves in one step, so two requests at the
 same time can't both succeed. A repeat is escalated.
 
 **Relevance cutoff.** Chunks scored below 1 out of 5 by the reranker are dropped. If nothing is

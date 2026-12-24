@@ -148,6 +148,7 @@ class ConversationStatus(str, Enum):
 
 class ConversationState(BaseModel):
     conversation_id: str = Field(default_factory=lambda: new_id("conv_"))
+    visitor_id: str = ""  # set by the chat page, so visitors don't share refunds
     messages: list[Message] = Field(default_factory=list)
     current_agent: AgentName = AgentName.TRIAGE
     entities: ExtractedEntities = Field(default_factory=ExtractedEntities)

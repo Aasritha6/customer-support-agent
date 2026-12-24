@@ -49,8 +49,8 @@ class Orchestrator:
         self._conversations: dict[str, ConversationState] = {}
 
     # -- conversation lifecycle ----------------------------------------------
-    def start_conversation(self) -> ConversationState:
-        state = ConversationState()
+    def start_conversation(self, visitor_id: str = "") -> ConversationState:
+        state = ConversationState(visitor_id=visitor_id)
         self._conversations[state.conversation_id] = state
         trace_logger.log(state.conversation_id, "conversation_started")
         return state
