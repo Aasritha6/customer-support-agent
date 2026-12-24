@@ -1,10 +1,7 @@
 """KB ingestion: load -> validate -> chunk -> embed -> index.
 
-`load_retriever()` is the single entry point the rest of the app uses; it is
-cached at module level so embedding the KB (a real, billable operation
-against the Gemini API in real-LLM mode) happens once per process rather
-than once per request. BM25's in-memory index is rebuilt alongside it —
-cheap regardless.
+`load_retriever()` is cached so the KB is embedded once per process, not
+once per request.
 """
 from __future__ import annotations
 

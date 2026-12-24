@@ -1,27 +1,15 @@
-"""Agent handover protocol.
+"""Agent handover.
 
-Implements every requirement from assessment spec section 2.3:
-
-- **Preserve context**: the receiving agent gets the same `ConversationState`
-  object — full message history included — plus a condensed
-  `context_summary` on the `HandoverPayload` for logging/audit purposes.
-- **Transfer entities without loss**: `ExtractedEntities.merge` overwrites
-  only newly-known fields, so nothing previously captured (customer ID,
-  plan, sentiment, products mentioned) is dropped on handover.
-- **Seamless continuation**: the orchestrator invokes the target agent on
-  the *same customer message* immediately after a handover, in the same
-  turn — the customer is never asked to repeat themselves.
-- **Graceful failure handling**: if the target agent isn't a known,
-  invocable agent (or is the human queue, which isn't directly callable),
-  `execute()` falls back to a configured fallback agent (Triage or
-  Escalation) rather than erroring out. Runtime failures *during* a target
-  agent's execution are handled one level up, in the orchestrator, which
-  catches exceptions from `agent.handle()` and re-enters this same
-  fallback path.
-- **Full audit trail**: every handover — successful or fallback — is logged
-  with timestamp, source agent, target agent, reason, and a context
-  snapshot, via both `handover.audit_log` (handover-specific) and the
-  general structured trace logger (cross-event-type timeline).
+- Context: the target agent receives the same ConversationState (full
+  history); the payload also carries a short summary for the audit log.
+- Entities: `ExtractedEntities.merge` only fills in new fields, so nothing
+  captured earlier (customer id, plan, sentiment) is lost.
+- Same turn: the orchestrator runs the target agent on the same message
+  right away, so the customer never repeats themselves.
+- Failure: an unknown or non-callable target falls back to the configured
+  fallback agent. Exceptions inside an agent are caught by the orchestrator
+  and routed through the same fallback.
+- Audit: every handover is written to the handover audit log and the trace log.
 """
 from __future__ import annotations
 

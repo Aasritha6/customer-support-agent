@@ -1,105 +1,110 @@
-# ☁️ CloudDash Support: AI Multi-Agent Customer Support System
+# CloudDash Support
 
-![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-green)
-![Streamlit](https://img.shields.io/badge/Streamlit-1.30%2B-red)
+A customer-support bot for a fictional cloud monitoring company. Four agents (triage, technical,
+billing, escalation) answer from a 20-article knowledge base, approve simple refunds, and pass
+the rest to a human queue.
 
-A sophisticated, production-ready prototype for a multi-agent customer support system built for **CloudDash**, a cloud infrastructure monitoring SaaS. 
+![A refund conversation: the bot asks for the customer ID, approves the refund once, and escalates the repeat](docs/refund-conversation.png)
 
-This system elegantly routes customer queries across specialized AI agents, leverages a hybrid Retrieval-Augmented Generation (RAG) pipeline for grounding, and enforces strict guardrails—all orchestrated via a transparent, custom while-loop state machine.
+*Screenshot taken in mock mode (no API key). The customer and charge are made-up data.*
 
----
+## What it does
 
-## ✨ Key Features
+- Routes every message to the right agent. If a message has two parts ("is my SSO issue fixed, and
+  upgrade me to Enterprise"), both agents answer in one reply.
+- Answers from the knowledge base and lists the articles it used. If no article scores above the
+  cutoff, it escalates. It can still answer a question it should not: see Known limits.
+- Refunds a verified duplicate charge up to $200, once. It asks for the customer ID if it is
+  missing, and asks "do you want a refund?" if the message only mentions a double charge.
+  Repeats, larger amounts and manager requests go to a human queue (a JSONL file).
+- Blocks prompt-injection and off-topic messages that match its filter, hides emails and phone
+  numbers, and adds a warning when a dollar amount or percentage is not in the source text.
 
-- **🤖 Multi-Agent Orchestration**: Four specialized agents (`Triage`, `Technical Support`, `Billing`, `Escalation`) collaborate over a shared conversation state.
-- **📚 Advanced Hybrid RAG**: Combines semantic search (ChromaDB) with keyword matching (BM25) using Reciprocal Rank Fusion (RRF), topped with a real LLM reranking pass to ensure accurate grounding against a 20-article knowledge base.
-- **🛡️ Enterprise Guardrails**: Strict input guardrails prevent prompt injection and off-topic queries, while output guardrails redact PII and verify hallucination/grounding.
-- **🔄 Config-Driven Handovers**: Agent behavior, prompts, and routing logic are entirely driven by `config/agents.yaml`, allowing seamless addition of new agents without touching orchestration code.
-- **🎨 Multiple Interfaces**: Includes a modern **Streamlit Web UI**, a **FastAPI REST backend**, and a **CLI** chat interface.
-- **📊 Structured Observability**: Fully audited JSONL logging with trace IDs for compliance and debugging.
+## Run it
 
-## 🚀 Quick Start
+Works with no API key. A rule-based mock model and hashed mock embeddings are used instead.
 
-The system runs **out of the box with zero configuration** using deterministic mock LLM and embedding clients (no network or API keys required).
-
-### 1. Installation
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
+python -m run_demo
 ```
 
-### 2. Configure Real AI (Optional)
-To use real Grok-powered agents and HuggingFace embeddings:
-```bash
-cp .env.example .env
-# Edit .env and set your XAI_API_KEY
-```
+Chat UI (two terminals):
 
-### 3. Run the Interfaces
-You can interact with the system in three ways:
-
-**🖥️ Streamlit Web UI (Recommended)**
 ```bash
+uvicorn api.main:app --port 8000     # REST API, docs at /docs
 streamlit run ui/app.py
 ```
 
-**🌐 REST API**
-```bash
-uvicorn api.main:app --reload --port 8000
+To see the refund flow, say "I was charged twice, can I get a refund?" and then give the ID
+`CUST-1001`. The refund is saved in `data/refunds.db`; delete that file to try again.
+
+Other commands: `pytest -q` (tests), `python -m cli.main` (terminal chat),
+`python -m eval.run_eval` (the results below).
+
+To use a real model, `pip install -r requirements-llm.txt`, copy `.env.example` to `.env` and set
+`GROQ_API_KEY`.
+
+## Results
+
+30 labelled questions (`eval/questions.json`) check two things: does the reply cite the right
+article, and does it cite nothing when the knowledge base has no answer. I used 20 questions to
+choose the relevance cutoff and scored the other 10 only after choosing it. "Right article cited"
+means it is among the articles cited, at most three per agent. It may not be the first one. Run
+`python -m eval.run_eval --held-out` to get the no-cutoff and cutoff 1 rows.
+
+| Mock mode | Right article cited | Unanswerable refused | Total |
+|---|---|---|---|
+| 20 tuning questions, no cutoff | 12/13 | 0/7 | 12/20 |
+| 20 tuning questions, cutoff 1 | 12/13 | 4/7 | 16/20 |
+| 20 tuning questions, cutoff 2 | 10/13 | 7/7 | 17/20 |
+| 10 held-out questions, no cutoff | 6/6 | 0/4 | 6/10 |
+| **10 held-out questions, cutoff 1** | **6/6** | **2/4** | **8/10** |
+
+Cutoff 2 scores one point higher on the tuning questions, but it rejects "My card was declined" and
+"Our dashboard takes forever to load", and it drops every article for long two-part messages (the
+scenario 2 test fails). So the cutoff is 1. These are small sets, so one question changes the score
+a lot.
+
+## How it works
+
 ```
-*API Docs available at `http://localhost:8000/docs`*
-
-**💻 Terminal CLI**
-```bash
-python3 -m cli.main
-```
-
-### 4. Run Automated Tests & Scenarios
-```bash
-# Run the 30-test suite covering routing, RAG, guardrails, and handovers
-pytest tests/ -v
-
-# Run 4 end-to-end assessment scenarios programmatically
-python3 -m run_demo
-```
-
-## 🏗️ Architecture & Codebase
-
-The system is designed with extensibility and transparency in mind. Detailed architectural decisions (including the custom while-loop orchestrator, RAG design, and handover protocols) are documented in **[ARCHITECTURE.md](ARCHITECTURE.md)**.
-
-### Directory Structure
-```text
-├── agents/             # Agent implementations (Triage, Technical, Billing, Escalation)
-├── api/                # FastAPI REST interface
-├── cli/                # Terminal chat interface
-├── config/             # YAML configurations for prompts and routing rules
-├── guardrails/         # Input (injection/off-topic) & Output (PII/hallucination) checks
-├── handover/           # Handover protocol and audit logging
-├── knowledge_base/     # 20 sample KB articles + ingestion scripts
-├── llm/                # LangChain-wrapped Grok/HuggingFace clients + mock fallbacks
-├── mock_data/          # Simulated DB (e.g., customer billing records)
-├── models/             # Pydantic data schemas (ConversationState, TurnState, etc.)
-├── observability/      # Structured JSON trace logging
-├── orchestration/      # Custom while-loop state machine & agent registry
-├── retrieval/          # ChromaDB, BM25, RRF, LLM reranking, and query rewriting
-├── tests/              # 30 comprehensive pytest scenarios
-└── ui/                 # Streamlit web application
+message
+  -> input guardrail     prompt injection, off-topic
+  -> triage              pick the agent, pick out customer ID / plan / urgency
+  -> specialist agent    technical or billing; may hand over to another agent
+  -> output guardrail    hide personal data, check dollar amounts and percentages
+  -> reply
 ```
 
-## 🔌 Extensibility
+- **The loop** is a plain `for` loop with a hop limit (`orchestration/orchestrator.py`). I started
+  with LangGraph and removed it because the flow is small enough to read as a loop.
+- **Triage runs on every message**, so a new topic reaches the right agent and a customer ID given
+  late is still picked up. A vague follow-up stays with the current agent.
+- **Refunds** are rows in SQLite with the primary key (customer, charge). The database refuses a
+  second row, so a repeat is caught in a new conversation or after a restart
+  (`agents/refund_store.py`).
+- **Search** uses embeddings (ChromaDB) and keywords (BM25), and joins the two rankings with
+  Reciprocal Rank Fusion. Then one model call scores the shortlist 0-5, and articles below the
+  cutoff are dropped (`retrieval/`).
+- **Confidence** on a knowledge-base answer is the best article's 0-5 score as a fraction. It shows
+  match strength, not the chance of being right.
 
-Adding a new agent (e.g., `OnboardingAgent`) requires **one enum line, zero orchestration code changes**:
-1. Create a class implementing `BaseAgent`.
-2. Add the agent to `config/agents.yaml`.
-3. Add the agent name to the `AgentName` Enum in `models/schemas.py` (the one enum line).
+Prompts, routing and keywords are in `config/agents.yaml`. Design notes are in
+[ARCHITECTURE.md](ARCHITECTURE.md).
 
-*See [ARCHITECTURE.md](ARCHITECTURE.md) for a full walkthrough.*
+## Known limits
 
-## ⚠️ Known Limitations
-- **Primary Provider**: **Groq** via `ChatOpenAI` from `langchain-openai`. Models like `llama-3.3-70b-versatile` power all agent reasoning, tool usage, and guardrails.
-- **Embeddings**: **HuggingFace** (`all-MiniLM-L6-v2`) via `langchain-huggingface` for high-quality local retrieval, removing the need for external embedding API keys.
-- **Graceful Fallback**: The factories `get_llm_client()` and `get_embedding_client()` default to returning `MockLLMClient` and `MockEmbeddingClient` if `GROQ_API_KEY` is not present in the environment. This means the *entire* system can be tested offline, completely free, with deterministic responses.
-- **PII Redaction**: Currently relies on regex heuristics (adequate for prototyping) rather than a dedicated NLP redaction model.
-- **Mock NLU**: The fallback mock models use simple heuristics (keyword matching & feature hashing) for testing offline reproducibility.
+- The tests and the results above use the mock model only. The cutoff has not been measured with a
+  real model, which will score differently.
+- The mock counts shared words. It misses paraphrases, and an unrelated question that shares a word
+  with an article can still get an answer: 2 of the 4 unanswerable held-out questions did.
+- An unrelated question in the middle of a conversation borrows words from earlier messages, so it
+  can pass the cutoff.
+- Refund requests are found with keyword rules, so unusual wording can be missed or misread. If the
+  bot is unsure whether you want money back, it asks before refunding.
+- There is no login. Anyone who types a customer ID is treated as that customer, and the API has no
+  rate limit.
+- Conversations are kept in memory and are lost on restart. Refunds are kept.
+- Personal data is found with regular expressions only.

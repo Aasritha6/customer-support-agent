@@ -85,10 +85,10 @@ class ExtractedEntities(BaseModel):
         for key, value in new.items():
             if key == "product_refs":
                 data["product_refs"] = sorted(set(data.get("product_refs", []) + (value or [])))
-            elif key in ("sentiment", "urgency"):
-                # Always take the latest read on sentiment/urgency.
-                if value:
-                    data[key] = value
+            elif value in (Sentiment.NEUTRAL, Urgency.LOW):
+                # These are the defaults. A calm follow-up, such as a bare
+                # customer ID, must not erase what was seen earlier.
+                continue
             elif value:
                 data[key] = value
         return ExtractedEntities(**data)
@@ -152,6 +152,10 @@ class ConversationState(BaseModel):
     current_agent: AgentName = AgentName.TRIAGE
     entities: ExtractedEntities = Field(default_factory=ExtractedEntities)
     status: ConversationStatus = ConversationStatus.OPEN
+    # True after billing asked for a customer ID to finish a refund.
+    refund_needs_customer_id: bool = False
+    # True after billing asked "do you want a refund?" and is waiting for a yes.
+    refund_needs_confirmation: bool = False
     handover_history: list[HandoverPayload] = Field(default_factory=list)
     created_at: str = Field(default_factory=now_iso)
     updated_at: str = Field(default_factory=now_iso)
@@ -201,18 +205,8 @@ class TraceEvent(BaseModel):
 
 
 class TurnState(BaseModel):
-    """Turn-scoped state that flows through the orchestrator for a single
-    `send_message` call.
-
-    Deliberately separate from `ConversationState` (which is the durable,
-    cross-turn record persisted in the orchestrator and returned by the
-    API): `ConversationState` is *for* a turn, but the routing-loop
-    bookkeeping (which agents has this turn visited, what has each
-    contributed so far) only matters within one turn and would otherwise
-    have to be reset-and-cleaned-up on every call. The orchestrator reads
-    `conversation` and `message`, appends to `contributions`/`visited`, and
-    sets `next_agent`/`final_response` to drive the loop.
-    """
+    """Bookkeeping for a single send_message call: which agents ran and what
+    each one said. Kept out of ConversationState because it resets every turn."""
 
     model_config = {"arbitrary_types_allowed": True}
 

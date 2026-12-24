@@ -1,19 +1,10 @@
-"""Output guardrails — run on every agent-generated response before it is
-returned to the customer.
+"""Output guardrails, run on every reply before it reaches the customer.
 
-1. PII redaction: regex-redacts emails, phone numbers, and credit-card-like
-   digit sequences that might leak from mock account-lookup data. This is a
-   blunt instrument by design (a take-home-scope guardrail) — production
-   would use a proper PII model/service, noted as a limitation in
-   ARCHITECTURE.md.
-2. Hallucination / grounding check: if a response contains a specific,
-   checkable factual claim (a dollar amount, a percentage, or a hard
-   numeric limit) that does NOT appear anywhere in the retrieved KB chunks
-   it was supposedly grounded in, we don't let it through unflagged — we
-   replace the unverified specifics with an honest "I'm not certain, let's
-   verify" framing instead of letting the agent assert a number it can't
-   back up. This directly implements the requirement that the system must
-   never fabricate CloudDash pricing/policy specifics.
+1. PII redaction: regex for emails, phone numbers and card-like digit runs.
+   Crude, but catches leaks from the mock account data.
+2. Grounding check: any dollar amount or percentage in the
+   reply must appear in the retrieved KB chunks. If it doesn't, the
+   reply gets a note saying the figure could not be verified.
 """
 from __future__ import annotations
 
@@ -25,7 +16,8 @@ from models.schemas import RetrievedChunk
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 PHONE_RE = re.compile(r"\b(?:\+?\d{1,2}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b")
 CARD_RE = re.compile(r"\b(?:\d[ -]*?){13,16}\b")
-NUMERIC_CLAIM_RE = re.compile(r"\$\s?\d[\d,]*(?:\.\d+)?|(?<!\d)\d{1,3}%")
+AMOUNT_RE = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)")
+PERCENT_RE = re.compile(r"(\d+(?:\.\d+)?)\s?%")
 
 
 @dataclass
@@ -41,10 +33,17 @@ def redact_pii(text: str) -> tuple[str, bool]:
     return redacted, redacted != text
 
 
+def _numeric_claims(text: str) -> set[tuple[str, float]]:
+    """Dollar amounts and percentages as numbers, so "$99" equals "$99.00"
+    but "$9" does not."""
+    amounts = {("$", float(n.replace(",", ""))) for n in AMOUNT_RE.findall(text)}
+    percents = {("%", float(n)) for n in PERCENT_RE.findall(text)}
+    return amounts | percents
+
+
 def check_grounding(content: str, citations: list[RetrievedChunk]) -> tuple[str, bool]:
-    grounding_text = " ".join(c.content for c in citations).lower()
-    claims = NUMERIC_CLAIM_RE.findall(content)
-    ungrounded = [c for c in claims if c.lower() not in grounding_text]
+    source_text = " ".join(c.content for c in citations)
+    ungrounded = _numeric_claims(content) - _numeric_claims(source_text)
     if not ungrounded:
         return content, False
 

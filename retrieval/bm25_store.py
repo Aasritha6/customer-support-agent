@@ -1,9 +1,9 @@
 """BM25 keyword retrieval — the sparse leg of the hybrid retriever.
 
-Complements TF-IDF cosine similarity with classic term-frequency/document-
+Complements embedding similarity with classic term-frequency/document-
 length-normalized scoring, which tends to win on exact-term queries (error
 codes, product names like "CloudWatch", article-specific jargon) where
-TF-IDF cosine similarity can be diluted by document length.
+embedding similarity can be diluted.
 """
 from __future__ import annotations
 

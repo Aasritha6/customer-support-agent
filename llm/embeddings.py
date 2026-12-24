@@ -1,25 +1,10 @@
-"""Embedding client abstraction.
+"""Embedding clients.
 
-Mirrors the `LLMClient` pattern in `llm/client.py`: one small interface
-(`EmbeddingClient.embed`), a real provider (HuggingFace), and a deterministic
-mock fallback so the whole system — including ChromaDB ingestion, retrieval,
-and the test suite — still runs end to end with zero API keys and zero
-network access.
-
-Primary provider: **HuggingFace Embeddings via LangChain**
-(`HuggingFaceEmbeddings` from `langchain-huggingface`). These are real, 
-local embeddings (e.g. `all-MiniLM-L6-v2`) used when the system is running 
-in production mode (with `XAI_API_KEY` set).
-
-Fallback: `MockEmbeddingClient`, a deterministic hashing-based embedding
-(bag-of-words hashed into a fixed-size vector, L2-normalized). It is NOT a
-semantic embedding — it can't catch true paraphrase like a neural model
-would — but it (a) needs no API key/network call, (b) is fully
-deterministic for grading/tests, and (c) still produces a real
-fixed-dimension vector that ChromaDB can index and do cosine search over,
-so every other layer (vector store, RRF fusion, reranking) is exercised
-exactly as it would be with real embeddings. This is a documented trade-off,
-not a hidden one — see ARCHITECTURE.md.
+- `HuggingFaceEmbeddingClient`: local sentence-transformers model
+  (all-MiniLM-L6-v2) via langchain-huggingface. Used when GROQ_API_KEY is set.
+- `MockEmbeddingClient`: hashed bag-of-words vector, L2-normalised. Not
+  semantic (no paraphrase matching), but deterministic and offline, and it
+  still exercises Chroma, RRF and reranking the same way.
 """
 from __future__ import annotations
 
@@ -63,8 +48,8 @@ class HuggingFaceEmbeddingClient(EmbeddingClient):
         except ImportError as exc:  # pragma: no cover
             raise RuntimeError(
                 "langchain-huggingface is not installed. Run "
-                "`pip install langchain-huggingface sentence-transformers` "
-                "or unset XAI_API_KEY to fall back to MockEmbeddingClient."
+                "`pip install -r requirements-llm.txt` "
+                "or unset GROQ_API_KEY to fall back to MockEmbeddingClient."
             ) from exc
 
         # all-MiniLM-L6-v2 produces 384-dim vectors

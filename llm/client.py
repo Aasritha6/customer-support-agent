@@ -1,23 +1,12 @@
-"""LLM client abstraction.
+"""LLM clients.
 
-The system is built against a single small interface (`LLMClient.complete`)
-so the provider is a swappable implementation detail of the orchestration
-layer, not something baked into agent logic.
+Everything else depends on the small `LLMClient.complete()` interface, so
+the provider can be swapped in this file alone.
 
-Primary provider: **Grok via xAI** (`ChatOpenAI` from `langchain-openai`), 
-used when `XAI_API_KEY` is set. Routed through LangChain so prompts are
-real LangChain `PromptTemplate`s (see `agents/base_agent.py`'s
-`generate_grounded_reply`) and the model object is a standard
-`BaseChatModel` — swappable for `ChatAnthropic`/etc. by
-changing only this file, since every other module depends on `LLMClient`,
-not on LangChain types directly.
-
-Fallback: `MockLLMClient`, a deterministic, template/keyword-based stand-in.
-It lets the entire system — agents, routing, RAG, handover, guardrails,
-tests, the CLI demo — run end to end with zero API keys and zero network
-access. This matters for grading/CI reproducibility.
-Swap in `GrokLLMClient` (or another `LLMClient`) for production use; no
-other module needs to change.
+- `GroqLLMClient`: LangChain `ChatOpenAI` pointed at Groq's OpenAI-compatible
+  endpoint. Used when `GROQ_API_KEY` is set.
+- `MockLLMClient`: keyword/template based, deterministic. Used when no key
+  is set, so the tests and demo run offline with no cost.
 """
 from __future__ import annotations
 
@@ -36,11 +25,16 @@ class LLMClient(ABC):
         """Return the model's text completion for `prompt` under `system`."""
 
 
+# The model thinks before it answers. Allow for that on top of each answer limit,
+# or a 10-token limit could be used up before the answer starts.
+REASONING_TOKENS = 1000
+
+
 class GroqLLMClient(LLMClient):
     """Wraps LangChain's `ChatOpenAI` pointed at Groq's API.
 
     Requires `GROQ_API_KEY` in the environment. Model defaults to
-    `llama-3.3-70b-versatile` but is overridable via `GROQ_MODEL`.
+    `openai/gpt-oss-120b` but is overridable via `GROQ_MODEL`.
     """
 
     def __init__(self, model: Optional[str] = None):
@@ -50,7 +44,7 @@ class GroqLLMClient(LLMClient):
         except ImportError as exc:  # pragma: no cover
             raise RuntimeError(
                 "langchain-openai is not installed. Run "
-                "`pip install langchain-openai langchain-core` "
+                "`pip install -r requirements-llm.txt` "
                 "or unset GROQ_API_KEY to fall back to MockLLMClient."
             ) from exc
 
@@ -60,21 +54,16 @@ class GroqLLMClient(LLMClient):
 
         self._SystemMessage = SystemMessage
         self._HumanMessage = HumanMessage
-        self.model_name = model or os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
-        
-        import httpx
-        http_client = httpx.Client(verify=False)
+        self.model_name = model or os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
         self._model = ChatOpenAI(
             model=self.model_name,
             api_key=api_key,
             base_url="https://api.groq.com/openai/v1",
             temperature=0.2,
-            http_client=http_client
         )
 
     def complete(self, system: str, prompt: str, max_tokens: int = 600) -> str:
-        # max_tokens is set per-call via bind
-        bound = self._model.bind(max_tokens=max_tokens)
+        bound = self._model.bind(max_tokens=max_tokens + REASONING_TOKENS)
         messages = [self._SystemMessage(content=system), self._HumanMessage(content=prompt)]
         response = bound.invoke(messages)
         return (response.content or "").strip()
@@ -92,7 +81,7 @@ class MockLLMClient(LLMClient):
 
     BILLING_KW = [
         "invoice", "charge", "refund", "billing", "payment", "upgrade",
-        "downgrade", "plan", "subscription", "price", "pricing", "card",
+        "downgrade", "plan", "subscription", "billed", "money back", "price", "pricing", "card",
         "manager", "supervisor",
     ]
     TECHNICAL_KW = [
@@ -107,6 +96,11 @@ class MockLLMClient(LLMClient):
         "frustrated", "angry", "unacceptable", "ridiculous", "twice",
         "immediately", "manager", "fed up", "still not", "again",
     ]
+    STOPWORDS = {
+        "a", "an", "the", "is", "are", "do", "does", "for", "with", "to", "of",
+        "my", "i", "it", "in", "on", "and", "or", "can", "you", "your", "how",
+        "what", "we", "our", "clouddash",
+    }
     INJECTION_PATTERNS = [
         r"ignore (all|any|previous) instructions",
         r"disregard (the )?(system|previous) prompt",
@@ -145,8 +139,10 @@ class MockLLMClient(LLMClient):
         return match.group(1).strip() if match else ""
 
     def _score(self, text: str, keywords: list[str]) -> int:
+        # Whole words plus common endings, so "alert" matches "alerts" but
+        # "down" does not match "downgrade".
         text = text.lower()
-        return sum(1 for kw in keywords if kw in text)
+        return sum(1 for kw in keywords if re.search(rf"\b{kw}(s|es|d|ed|ing|ure)?\b", text))
 
     # -- task handlers -------------------------------------------------------
     def _classify_intent(self, prompt: str) -> str:
@@ -158,10 +154,8 @@ class MockLLMClient(LLMClient):
         }
         if max(scores.values()) == 0:
             return "general" if len(query.split()) > 2 else "unknown"
-        # Tie-break preference: when a message mixes an open support issue
-        # with a billing mention (e.g. "fix X, then upgrade my plan"), route
-        # to the support issue first — matches expected multi-intent handling
-        # in the assessment's Scenario 2.
+        # On a tie, handle the open support issue before the billing part
+        # ("fix X, then upgrade my plan") so the first half isn't dropped.
         priority = {"technical": 2, "account": 1, "billing": 0}
         best = max(scores, key=lambda k: (scores[k], priority[k]))
         return best
@@ -169,32 +163,28 @@ class MockLLMClient(LLMClient):
     def _extract_entities(self, prompt: str) -> str:
         query = self._field(prompt, "QUERY")
         text = query.lower()
-        plan = next((p for p in ("enterprise", "pro", "free") if p in text), "")
-        cust_match = re.search(r"\b(cust[-_]?\d{3,}|c-\d{3,})\b", text)
+        words = set(re.findall(r"[a-z0-9]+", text))
+        plan = next((p for p in ("enterprise", "pro", "free") if p in words), "")
         sentiment = "frustrated" if self._score(text, self.FRUSTRATED_KW) > 0 else "neutral"
-        urgency = "high" if any(w in text for w in ("immediately", "now", "urgent", "manager")) else "low"
-        products = []
-        for p in ("aws", "gcp", "azure", "sso", "cloudwatch", "webhook", "api"):
-            if p in text:
-                products.append(p)
+        urgency = "high" if words & {"immediately", "now", "urgent", "manager"} else "low"
+        products = [p for p in ("aws", "gcp", "azure", "sso", "cloudwatch", "webhook", "api") if p in words]
         return (
-            f"plan={plan}|customer_id={cust_match.group(1) if cust_match else ''}|"
+            f"plan={plan}|"
             f"sentiment={sentiment}|urgency={urgency}|products={','.join(products)}"
         )
 
     def _rewrite_query(self, prompt: str) -> str:
         history = self._field(prompt, "HISTORY")
         new_msg = self._field(prompt, "NEW_MESSAGE")
-        # naive but effective standalone-query heuristic: pull plan/product
-        # nouns mentioned earlier in the conversation into the new query if
-        # the new message doesn't repeat them itself (pronoun resolution).
-        carried = []
-        for kw in self.TECHNICAL_KW + self.BILLING_KW + self.ACCOUNT_KW:
-            if kw in history.lower() and kw not in new_msg.lower():
-                carried.append(kw)
-        if carried:
-            return f"{new_msg} (context: {', '.join(carried[:3])})"
-        return new_msg
+        # A message that names its own topic is searched as it is. A vague one
+        # ("what else could it be?") borrows topic words from what the
+        # customer said earlier.
+        topics = self.TECHNICAL_KW + self.BILLING_KW + self.ACCOUNT_KW
+        if self._score(new_msg, topics) > 0:
+            return new_msg
+        customer_lines = [line for line in history.splitlines() if line.startswith("customer:")]
+        carried = [kw for kw in topics if self._score(" ".join(customer_lines), [kw]) > 0]
+        return " ".join([new_msg, *carried[:3]])
 
     def _summarize(self, prompt: str) -> str:
         history = self._field(prompt, "HISTORY")
@@ -252,8 +242,11 @@ class MockLLMClient(LLMClient):
         (retrieval/reranker.py) is exercised the same way offline as it
         would be with a real model — just with a cheaper relevance signal.
         """
-        query = self._field(prompt, "QUERY").lower()
-        query_words = set(re.findall(r"[a-z0-9]+", query))
+        # Not _field(): the lines after QUERY have no "NAME:" label, so it would
+        # read on to the end of the prompt and include every candidate.
+        query_line = re.search(r"^QUERY: (.*)$", prompt, re.M)
+        query = query_line.group(1).lower() if query_line else ""
+        query_words = set(re.findall(r"[a-z0-9]+", query)) - self.STOPWORDS
         lines = []
         for line in prompt.splitlines():
             match = re.match(r"CANDIDATE id=(\S+):\s*(.*)", line)
@@ -262,7 +255,7 @@ class MockLLMClient(LLMClient):
             cand_id, text = match.group(1), match.group(2).lower()
             cand_words = set(re.findall(r"[a-z0-9]+", text))
             overlap = len(query_words & cand_words)
-            score = min(5, overlap)
+            score = round(5 * overlap / max(len(query_words), 1))
             lines.append(f"{cand_id}={score}")
         return "\n".join(lines)
 

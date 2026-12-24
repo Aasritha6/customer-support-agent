@@ -1,11 +1,8 @@
 # CloudDash multi-agent support system — agent configuration.
 #
-# This file is the single source of truth for agent system prompts, KB
-# category scoping, triage routing rules, and cross-domain handover
-# keywords. None of this is hardcoded in application logic (per assessment
-# requirement 3.4) — orchestration/agent_registry.py reads this file and
-# dynamically imports each `class_path`. To add a new agent type, add a
-# block here and a matching class under agents/; no other file changes.
+# Prompts, KB category scope, routing rules and handover keywords for every
+# agent live here, not in code. orchestration/agent_registry.py loads this
+# file and imports each `class_path`.
 
 agents:
   triage:
@@ -41,7 +38,7 @@ agents:
       product team or create a feature request.
     kb_categories: [troubleshooting, api, account, faq]
     handover_keywords:
-      billing: ["invoice", "refund", "charge", "upgrade", "downgrade", "billing", "payment method", "plan price", "subscription cost"]
+      billing: ["invoice", "refund", "charge", "billed", "money back", "upgrade", "downgrade", "billing", "payment method", "plan price", "subscription cost"]
     handover_labels:
       billing: "our Billing team"
 

@@ -1,17 +1,9 @@
-"""Orchestrator — manual while-loop state machine.
+"""Orchestrator: runs one customer message through the agents.
 
-Re-platformed from LangGraph back to a bespoke while-loop router based on
-user requirements.
-
-- **One turn = one while loop**: input guardrails screen the raw message; 
-  agents run until one responds (or hands over), multi-agent contributions
-  in a turn are merged into one labeled reply; output guardrails run on the
-  merged content before it's returned and logged.
-- **Hop limit**: `GRAPH_RECURSION_LIMIT` is enforced manually to prevent 
-  infinite handover loops.
-- **Fallback-on-agent-error**: Explicit per-node wrapping of each agent's 
-  `.handle()`.
-- **Entity-merge-on-handover**: Unchanged.
+Per message: input guardrail -> triage -> (handover -> next agent)*
+-> merge every agent's contribution into one reply -> output guardrail.
+A plain loop with a hop cap instead of a graph framework; the whole flow
+fits on one screen and is easy to step through in a debugger.
 """
 from __future__ import annotations
 
@@ -38,8 +30,8 @@ from retrieval.hybrid_retriever import HybridRetriever
 
 logger = logging.getLogger("clouddash.orchestrator")
 
-# Maximum number of agent hops (handovers) allowed per turn.
-GRAPH_RECURSION_LIMIT = 12
+# Max agent hops per message, so a bad handover rule can't loop forever.
+MAX_HOPS = 12
 
 
 class Orchestrator:
@@ -69,45 +61,29 @@ class Orchestrator:
     def list_conversation_ids(self) -> list[str]:
         return list(self._conversations.keys())
 
-    # -- main entry point ------------------------------------------------------
+    # -- one customer message ---------------------------------------------
     def send_message(self, conversation_id: str, message: str) -> AgentResponse:
         state = self._conversations.get(conversation_id)
         if state is None:
             raise KeyError(f"Unknown conversation_id: {conversation_id}")
 
-        turn = TurnState(conversation=state, message=message, next_agent=state.current_agent)
+        blocked = self._check_input(state, message)
+        if blocked is not None:
+            state.add_message(Speaker.AGENT, blocked.content, agent_name=blocked.agent_name)
+            return blocked
 
-        # 1. Input Guardrail
-        guard_result = self._node_input_guardrail(turn)
-        if guard_result.get("blocked"):
-            response = guard_result["blocked_response"]
-            state.add_message(Speaker.AGENT, response.content, agent_name=response.agent_name)
-            return response
-
-        # 2. Agent Routing Loop
-        hops = 0
+        turn = TurnState(conversation=state, message=message, next_agent=AgentName.TRIAGE)
         final_response: Optional[AgentResponse] = None
 
-        while hops < GRAPH_RECURSION_LIMIT:
-            hops += 1
-            
-            # Invoke current agent
-            agent_result = self._invoke_agent(turn, turn.next_agent)
-            turn.contributions = agent_result["contributions"]
-            turn.visited = agent_result["visited"]
+        for _ in range(MAX_HOPS):
+            turn.contributions.append(self._run_agent(state, message, turn.next_agent))
+            turn.visited.append(turn.next_agent)
 
-            # Route after agent
-            route = self._route_after_agent(turn)
-            if route == "respond":
-                # 3. Output Guardrail
-                out_result = self._node_output_guardrail(turn)
-                final_response = out_result["final_response"]
+            if self._should_respond(turn):
+                final_response = self._finalize(turn)
                 break
-            elif route == "handover":
-                handover_result = self._node_apply_handover(turn)
-                turn.next_agent = handover_result["next_agent"]
+            turn.next_agent = self._hand_over(state, turn.contributions[-1])
 
-        # Handle max hops exceeded
         if final_response is None:
             trace_logger.log(state.conversation_id, "max_hops_exceeded")
             final_response = AgentResponse(
@@ -120,37 +96,29 @@ class Orchestrator:
         state.add_message(Speaker.AGENT, final_response.content, agent_name=final_response.agent_name)
         if final_response.agent_name == AgentName.ESCALATION and final_response.action == AgentAction.RESPOND:
             state.status = ConversationStatus.ESCALATED
-            
         return final_response
 
-    # -- nodes --------------------------------------------------------------
-    def _node_input_guardrail(self, turn: TurnState) -> dict:
-        state = turn.conversation
-        guard = check_input(self.llm, turn.message)
+    # -- steps ---------------------------------------------------------------
+    def _check_input(self, state: ConversationState, message: str) -> Optional[AgentResponse]:
+        """Returns a canned reply if the message is blocked, else None."""
+        guard = check_input(self.llm, message)
         trace_logger.log(state.conversation_id, "input_guardrail", flag=guard.flag, passed=guard.passed)
-        state.add_message(Speaker.CUSTOMER, turn.message)
+        state.add_message(Speaker.CUSTOMER, message)
+        if guard.passed:
+            return None
+        return AgentResponse(
+            agent_name=state.current_agent,
+            content=guard.safe_response or "I can't process that message.",
+            guardrail_flags=[guard.flag] if guard.flag else [],
+        )
 
-        if not guard.passed:
-            blocked_response = AgentResponse(
-                agent_name=state.current_agent,
-                content=guard.safe_response or "I can't process that message.",
-                guardrail_flags=[guard.flag] if guard.flag else [],
-            )
-            return {"blocked": True, "blocked_response": blocked_response}
-        return {}
-
-    def _invoke_agent(self, turn: TurnState, agent_name: AgentName) -> dict:
-        state = turn.conversation
-        agent = self.agents[agent_name]
-
+    def _run_agent(self, state: ConversationState, message: str, agent_name: AgentName) -> AgentResponse:
         trace_logger.log(state.conversation_id, "agent_invocation_start", agent=agent_name.value)
         try:
-            response = agent.handle(state, turn.message)
-        except Exception as exc:  # noqa: BLE001 — an agent bug must never crash a conversation
+            response = self.agents[agent_name].handle(state, message)
+        except Exception as exc:  # noqa: BLE001 - one broken agent must not kill the conversation
             logger.exception("Agent %s raised during handle()", agent_name.value)
-            trace_logger.log(
-                state.conversation_id, "agent_error", agent=agent_name.value, error=str(exc)
-            )
+            trace_logger.log(state.conversation_id, "agent_error", agent=agent_name.value, error=str(exc))
             response = AgentResponse(
                 agent_name=agent_name,
                 content="",
@@ -159,7 +127,6 @@ class Orchestrator:
                 handover_reason="agent_runtime_error",
                 entities=state.entities,
             )
-
         trace_logger.log(
             state.conversation_id,
             "agent_invocation_end",
@@ -167,16 +134,10 @@ class Orchestrator:
             action=response.action.value,
             citations=response.citations,
         )
-        return {
-            "contributions": turn.contributions + [response],
-            "visited": turn.visited + [agent_name],
-        }
+        return response
 
-    def _node_apply_handover(self, turn: TurnState) -> dict:
-        state = turn.conversation
-        last = turn.contributions[-1]
+    def _hand_over(self, state: ConversationState, last: AgentResponse) -> AgentName:
         target = last.handover_target or self.handover_manager.fallback_agent
-
         payload = self.handover_manager.build_payload(
             state,
             source=last.agent_name,
@@ -184,48 +145,47 @@ class Orchestrator:
             reason=last.handover_reason or "unspecified",
             new_entities=last.entities,
         )
-        state, routed_to = self.handover_manager.execute(state, payload, self.agents)
-        return {"next_agent": routed_to}
+        _, routed_to = self.handover_manager.execute(state, payload, self.agents)
+        return routed_to
 
-    def _node_output_guardrail(self, turn: TurnState) -> dict:
+    def _finalize(self, turn: TurnState) -> AgentResponse:
         merged = self._merge_contributions(turn.contributions)
         guarded = apply_output_guardrails(merged.content, citations=merged.retrieved_chunks)
         merged.content = guarded.content
         merged.guardrail_flags = sorted(set(merged.guardrail_flags) | set(guarded.flags))
         turn.conversation.current_agent = merged.agent_name
-        return {"final_response": merged}
+        return merged
 
     # -- routing -------------------------------------------------------------
-    def _route_after_agent(self, turn: TurnState) -> str:
+    def _should_respond(self, turn: TurnState) -> bool:
         last = turn.contributions[-1]
         if last.action == AgentAction.RESPOND:
-            return "respond"
+            return True
 
         target = last.handover_target or self.handover_manager.fallback_agent
         if target in turn.visited:
-            # Cross-domain detection re-scans the raw customer message on
-            # every hop, so a message that mentions both domains' keywords
-            # can otherwise ping-pong (A hands to B, B's keyword scan still
-            # sees A's domain mentioned, hands back to A...). Both agents
-            # have already contributed what they can to this message, so
-            # stop here instead of looping — a production system would
-            # track *resolved sub-intents* rather than re-scanning raw text.
+            # Each agent re-scans the raw message for the other domain's
+            # keywords, so a message mentioning both would ping-pong between
+            # them. Both have already answered their part; stop here.
             trace_logger.log(
                 turn.conversation.conversation_id,
                 "handover_loop_suppressed",
                 agent=last.agent_name.value,
                 target=target.value,
             )
-            return "respond"
-        return "handover"
+            return True
+        return False
 
     def _merge_contributions(self, contributions: list[AgentResponse]) -> AgentResponse:
         if len(contributions) == 1:
             return contributions[0]
 
         parts, citations, chunks, flags = [], [], [], []
+        several_spoke = sum(1 for resp in contributions if resp.content) > 1
         for resp in contributions:
-            if resp.content:
+            if resp.content and not several_spoke:
+                parts.append(resp.content)
+            elif resp.content:
                 label = self.display_names.get(resp.agent_name, resp.agent_name.value)
                 parts.append(f"[{label}] {resp.content}")
             citations.extend(resp.citations)

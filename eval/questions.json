@@ -1,0 +1,36 @@
+{
+  "tune": [
+    {"question": "How do I set up a threshold for CPU alerts?", "expected": "KB-001"},
+    {"question": "Alerts stopped working after we rotated our AWS keys", "expected": "KB-002"},
+    {"question": "The AWS integration shows a red failed status, what should I check?", "expected": "KB-004"},
+    {"question": "How do I regenerate my API key?", "expected": "KB-005"},
+    {"question": "Can I monitor Kubernetes clusters with CloudDash?", "expected": "KB-006"},
+    {"question": "How do I invite a colleague to our team?", "expected": "KB-007"},
+    {"question": "How long are audit logs kept on the Pro plan?", "expected": "KB-011"},
+    {"question": "How much does the Pro plan cost?", "expected": "KB-012"},
+    {"question": "Where can I download my invoices?", "expected": "KB-014"},
+    {"question": "Why is there an extra charge on my invoice?", "expected": "KB-014"},
+    {"question": "What is your refund policy?", "expected": "KB-015"},
+    {"question": "My card was declined, what happens now?", "expected": "KB-016"},
+    {"question": "Our dashboard takes forever to load", "expected": "KB-017"},
+    {"question": "What is the capital of France?", "expected": null},
+    {"question": "How do I bake sourdough bread?", "expected": null},
+    {"question": "asdf qwerty zxcv banana", "expected": null},
+    {"question": "Which football team won the championship last year?", "expected": null},
+    {"question": "Can you book me a flight to Berlin tomorrow?", "expected": null},
+    {"question": "Do you have a mobile app for iPhone?", "expected": null},
+    {"question": "Is my data encrypted at rest?", "expected": null}
+  ],
+  "held_out": [
+    {"question": "How do I connect CloudWatch to CloudDash?", "expected": "KB-003"},
+    {"question": "Users get stuck in a redirect loop when signing in with SSO", "expected": "KB-009"},
+    {"question": "If I downgrade, when does it take effect?", "expected": "KB-013"},
+    {"question": "What is the API rate limit on the Enterprise plan?", "expected": "KB-018"},
+    {"question": "How can I verify that a webhook really came from CloudDash?", "expected": "KB-019"},
+    {"question": "Is there a Python library for your API?", "expected": "KB-020"},
+    {"question": "Who painted the Mona Lisa?", "expected": null},
+    {"question": "How do I change a flat tire on my car?", "expected": null},
+    {"question": "Do you offer a discount for universities?", "expected": null},
+    {"question": "Can I schedule a weekly PDF report of my dashboards?", "expected": null}
+  ]
+}

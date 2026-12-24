@@ -1,18 +1,9 @@
-"""ChromaDB-backed dense vector store — the semantic leg of hybrid retrieval.
+"""Dense leg of hybrid retrieval: chunks embedded with `EmbeddingClient` and
+stored in an in-process ChromaDB collection.
 
-This is the literal "embedding + vector store" requirement from the
-assessment spec (Section 2.2): chunks are embedded via `EmbeddingClient`
-(Gemini, or the deterministic mock — see `llm/embeddings.py`) and indexed
-into a persistent ChromaDB collection. Chosen over FAISS/Pinecone/Qdrant
-because Chroma embeds directly in-process (no separate server to run, which
-matters for a take-home that needs to "just run" from a clone), persists to
-disk with one line, and stores per-chunk metadata (category, tags,
-applies_to) alongside vectors — which the reranking step needs and which
-FAISS would require a second, hand-rolled lookup table for.
-
-This class owns embedding + chroma collection management only. Fusing its
-results with BM25 and reranking happens one layer up, in
-`HybridRetriever`.
+Chroma over FAISS because it runs in-process with no server, persists to
+disk, and stores metadata (category, tags, applies_to) next to each vector,
+which the reranker uses.
 """
 from __future__ import annotations
 
@@ -44,7 +35,7 @@ class ChromaVectorStore:
         )
 
         if reset:
-            # A take-home KB is small and re-ingested on every process start
+            # The KB is small and re-ingested on every process start
             # (see knowledge_base/ingest.py); resetting avoids stale vectors
             # from a previous run/embedding-model swap silently lingering
             # alongside new ones with mismatched dimensionality.

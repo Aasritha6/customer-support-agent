@@ -1,14 +1,10 @@
-"""Base agent interface every specialized agent implements.
+"""Base class for all agents.
 
-Agents are intentionally "dumb" about orchestration: each one receives the
-full ConversationState plus the latest customer message, does its job
-(retrieve, reason, decide whether to respond/hand over/escalate), and
-All cross-agent control flow — executing a
-handover, falling back on a rejected/erroring target, enforcing guardrails,
-structured logging — lives in the orchestrator (a custom while-loop
-state machine), not here. That separation is what makes "add a new agent type without
-touching orchestration code" true: a new agent is one new class + one new
-config/agents.yaml entry.
+An agent gets the conversation state and the latest message and returns an
+AgentResponse: answer, hand over, or escalate. It never calls another agent
+itself; handovers, fallbacks, guardrails and logging all live in the
+orchestrator. That's what lets a new agent be added with one class and one
+entry in config/agents.yaml.
 """
 from __future__ import annotations
 
@@ -59,16 +55,13 @@ class BaseAgent(ABC):
         if self.retriever is None:
             return []
         query = rewrite_query(self.llm, state, message)
-        results: list[RetrievedChunk] = []
-        categories = [category] if category else (self.kb_categories or [None])
-        seen_ids = set()
-        for cat in categories:
-            for chunk in self.retriever.retrieve(query, top_k=top_k, category_filter=cat, entities=state.entities):
-                if chunk.article_id not in seen_ids:
-                    results.append(chunk)
-                    seen_ids.add(chunk.article_id)
-        results.sort(key=lambda c: c.score, reverse=True)
-        return results[:top_k]
+        categories = [category] if category else (self.kb_categories or None)
+        # One search over all of this agent's categories. Searching each
+        # category separately and merging afterwards broke ties by category
+        # order, so a perfect FAQ hit could lose to a weaker troubleshooting one.
+        return self.retriever.retrieve(
+            query, top_k=top_k, category_filter=categories, entities=state.entities
+        )
 
     def generate_grounded_reply(self, query: str, citations: list[RetrievedChunk]) -> str:
         context_text = "\n---\n".join(f"[{c.article_id}] {c.title}: {c.content}" for c in citations)
@@ -78,6 +71,12 @@ class BaseAgent(ABC):
             query=query,
         )
         return self.llm.complete(self.system_prompt, prompt, max_tokens=400)
+
+    @staticmethod
+    def match_confidence(citations: list[RetrievedChunk]) -> float:
+        """How well the best article matched: its 0-5 relevance score as 0-1.
+        This is match strength, not the chance that the answer is right."""
+        return min(1.0, citations[0].score / 5) if citations else 0.0
 
     def detect_handover(self, message: str) -> Optional[AgentName]:
         """Keyword-based cross-domain detection. Keywords come from config

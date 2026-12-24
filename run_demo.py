@@ -1,4 +1,4 @@
-"""Run the 4 test scenarios from the assessment spec (Section 6) end to end.
+"""Run the four end-to-end support scenarios and print each conversation.
 
 Usage: python3 -m run_demo
 """

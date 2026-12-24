@@ -8,6 +8,13 @@ from retrieval.chunking import chunk_articles
 from retrieval.hybrid_retriever import HybridRetriever
 
 
+@pytest.fixture(autouse=True)
+def empty_refund_store(tmp_path, monkeypatch):
+    """Each test gets its own refund file, so refunds never leak between tests
+    or into data/refunds.db."""
+    monkeypatch.setattr("agents.refund_store.REFUNDS_PATH", tmp_path / "refunds.db")
+
+
 @pytest.fixture
 def llm() -> MockLLMClient:
     return MockLLMClient()
