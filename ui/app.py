@@ -97,7 +97,7 @@ if bot.get_conversation(conv_id) is None:  # the server restarted while the page
 # -- sidebar: what happened behind the last reply ---------------------------
 with st.sidebar:
     st.subheader("Conversation")
-    model = "mock" if no_model else bot.llm.model_name
+    model = "mock" if no_model or st.session_state.get("limit_message") else bot.llm.model_name
     st.caption(f"`{conv_id}`  ·  model: `{model}`")
     st.button("New conversation", width="stretch", on_click=new_conversation)
 

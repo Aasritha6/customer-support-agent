@@ -63,6 +63,7 @@ def test_over_the_limit_the_mock_model_carries_on_with_the_chat(monkeypatch):
     assert "approved the refund" in say(page, "I was charged twice for April, please refund me.")
     assert "your limit of 1" in page.warning[0].value and "your own key" in page.warning[0].value
     assert "mock model" in page.session_state.messages[-1]["meta"]
+    assert any("model: `mock`" in c.value for c in page.sidebar.caption)
     assert len(page.session_state.messages) == 4
 
 
